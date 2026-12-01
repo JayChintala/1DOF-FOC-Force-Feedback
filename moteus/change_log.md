@@ -12,7 +12,11 @@ and **Open** (what it left unresolved). Commits are given where there is one.
 ## Current state (update with every entry)
 
 - **Branch:** `moteus` (from `feature/p2p-dob-bilateral` at `7036ace`).
-- **Plan step:** 3 (controller config) done → next is step 4 (plant ID).
+- **Plan step:** 4 (plant ID) done → next is step 5 (sim).
+- **Plant (vs measured torque):** G₁ ≈ 2500, G₂ ≈ 2770 rev/s² per N·m
+  (J 6.3e-5 / 5.75e-5 kg·m²); Coulomb ≈ 5 mN·m (fast trials), 10.0 / 4.4 mN·m
+  at 0.125 rev/s; cogging ≈ 7.4 / 7.9 mN·m rms, 42–45 pk-pk, repeatable
+  (map in `data/cogging_map_2026-11-30.json`).
 - **Hardware:** 2× mj5208 on moteus c1, IDs 1 and 2, each on its own fdcanusb
   (`moteus1`, `moteus2`). Bare motors, no arm. 24 V supply.
 - **CAN:** 1 Mbit/s, CAN-FD frames without bit-rate switch. No termination
@@ -38,7 +42,7 @@ torque command to each.
 | 1 | Read-only survey: firmware, config backups, limits | **done** |
 | 2 | Loop-rate gate: ≥ 1 kHz pass, ~500 Hz marginal | **done: 931 Hz raw sockets, 469 Hz moteus library** |
 | 3 | Config: remove ±1 rev limits, torque cap, velocity limit, watchdog behaviour; save; before/after dumps in `config/` | **done** |
-| 4 | Plant ID per motor: G (accel per N·m), Coulomb friction, cogging map | |
+| 4 | Plant ID per motor: G (accel per N·m), Coulomb friction, cogging map | **done** |
 | 5 | Sim: copy of `p2p_sim.py` with the measured plant and Pi-loop delay, to pick starting gains | |
 | 6 | Port the law: `p2p_moteus.py`, line-for-line from the CHANGE 9/10 P2P branch, same safety gates and CLI/CSV | |
 | 7 | Hands-off engage at a low torque cap: buzz, gap at rest, drift | |
@@ -300,3 +304,97 @@ Same result on motor 2.
 - Whether `servo.default_velocity_limit` / `default_accel_limit` affect a
   NaN-position, kp = kd = 0 command is not documented; check in step 4
   (torque response should match τ / J with no trajectory shaping).
+
+## 2026-11-30: Step 4a/4b, torque path check and plant ID
+
+**What / Why.** The law needs G = 1/J and Coulomb friction per motor in rev and
+N·m. 4a checks that commanding torque through position mode (kp = kd = 0, ff
+torque; chosen in step 3 for the watchdog) behaves like current mode.
+
+**Changes.** `tools/plant_id.py` (commits `…plant_id` series on `moteus`). Each
+trial from rest: +τ until 3 rev/s, then −τ for the same time, then 0.4 s at
+0 torque; both phases move the same way, so
+J = (τ₁ − τ₂)/(a₁ − a₂) and friction comes from (a₁ + a₂). Accelerations from
+a quadratic fit of position (first 10 ms of each phase dropped). Every trial is
+run in both paths, alternating order.
+
+**Problems hit.**
+- **10 mN·m does not break the shaft away** (peak 0.13 rev/s in 250 ms). Static
+  friction + cogging > 10 mN·m. Levels raised to 20/30/40 mN·m.
+- NaN samples in replies broke plain means/fits → nan-safe; a slice bug took
+  phase-1 samples by whole-trial length (empty → NaN summary). Both fixed.
+
+**Results** (`logs/plant_id_20261130_192221`, 3 levels × 4 reps × 2 signs × 2
+paths, 24 trials per motor and path; scatter is ± std over trials):
+
+*4a, torque path:*
+
+| | measured q·Kt / command | torque reg / command |
+|---|---|---|
+| ID 1 current mode | 0.844 | 0.847 |
+| ID 1 position mode | 0.829 | 0.833 |
+| ID 2 current mode | 0.838 | 0.828 |
+| ID 2 position mode | 0.830 | 0.823 |
+
+- **Both paths deliver the same torque** (within 2 %), and G (below) agrees
+  within ~4 %. → Position mode costs nothing in the torque path. Its library
+  frame is longer (2.0 vs 1.6 ms per sample here); irrelevant once the loop
+  uses raw sockets.
+- **Measured torque is ~83 % of command while accelerating** (99 % at
+  standstill, step 3 burst). Cause not known (current-loop tracking at speed?).
+  The observers use **measured** torque, as the STM build used measured Iq, so
+  this does not bias the law, but G must be fitted against measured torque.
+
+*4b, plant, fitted against measured torque:*
+
+| | G [rev/s² per N·m] | J [kg·m²] | Coulomb [mN·m] | G by level 20 / 30 / 40 mN·m |
+|---|---|---|---|---|
+| ID 1 position mode | 2442 ± 331 | 6.5e-5 | 4.98 ± 2.31 | 2034 / 2590 / 2521 |
+| ID 1 current mode | 2553 ± 479 | 6.2e-5 | 4.94 ± 2.10 | 2000 / 2615 / 3016 |
+| ID 2 position mode | 2777 ± 191 | 5.7e-5 | 5.44 ± 2.44 | 2632 / 2842 / 2818 |
+| ID 2 current mode | 2755 ± 202 | 5.8e-5 | 5.14 ± 2.26 | 2755 / 2871 / 2565 |
+
+(Against commanded torque the same data give G 2210–2476, ~15 % lower.)
+
+- Motor 1's G drops at 20 mN·m: trials cover only ~0.1 rev, so cogging
+  (below, 42–45 mN·m pk-pk) biases short trials. Use G₁ ≈ 2500, G₂ ≈ 2770.
+- In the law's units: G_rad = 2π·G_rev → about 1.57e4 / 1.74e4 rad/s² per N·m.
+
+## 2026-11-30: Step 4c, cogging and friction map
+
+**What / Why.** On the STM rig, ripple seen by the observers was reported as
+hand force (CHANGE 10). Measure it here first.
+
+**Changes.** `tools/cogging_map.py`: both shafts follow a slow ramp with the
+onboard position loop (0.125 rev/s, 2 rev each way, cap 0.1 N·m), torque vs
+**raw encoder angle** (reg `0x050`, absolute within a rotor rev, so the map
+survives power-ups and re-zeroing; verified `position mod 1` = `0x050`).
+Map saved: `data/cogging_map_2026-11-30.json` (2048 bins/rev, average of the
+two runs).
+
+**Results** (two runs, `logs/cogging_20261130_192456` and `_192548`):
+
+| | cogging rms | pk-pk | friction at 0.125 rev/s |
+|---|---|---|---|
+| ID 1 | 7.41 / 7.37 mN·m | 44.6 / 42.3 | 10.13 / 9.98 ± 1.7 mN·m |
+| ID 2 | 7.91 / 7.90 mN·m | 41.9 / 40.3 | 4.39 / 4.45 ± 1.9 mN·m |
+
+- Harmonics (both motors, mN·m): **14/rev ≈ 8–9** (2 × 7 pole pairs:
+  electrical, not slot cogging), **84/rev ≈ 4.2–4.4** (slot cogging, lcm(12,14)),
+  28/rev ≈ 3, 48/rev ≈ 2.1–2.5, then ≤ 1.6.
+- **Repeatable:** run-to-run correlation 0.995 / 0.996; compensating one run
+  with the other's map leaves 0.72 / 0.68 mN·m rms (≈ 10 %).
+- **Large relative to everything else:** pk-pk is 4–9× Coulomb friction, and
+  ~30× the STM motors' cogging (12/rev ≈ 22 mA ≈ 1.3 mN·m). Without
+  compensation the observers would report ±20 mN·m of fake hand force.
+  → The P2P port needs cogging compensation from the start (as CHANGE 10),
+  using this map.
+- Motor 1's friction at slow speed (10 mN·m) is about 2× motor 2's and 2× its
+  own fast-trial value; possibly bearing drag. Worth re-checking.
+
+**Open.**
+- Map stability across a power cycle (expected, since it is keyed to the
+  absolute encoder; not yet tested).
+- moteus has built-in cogging compensation (`motor.cogging_dq_comp`, scale
+  `motor.cogging_dq_scale`, currently 0). Not investigated; doing it on the
+  Pi keeps it visible and tunable like CHANGE 10.
