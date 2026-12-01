@@ -12,7 +12,9 @@ and **Open** (what it left unresolved). Commits are given where there is one.
 ## Current state (update with every entry)
 
 - **Branch:** `moteus` (from `feature/p2p-dob-bilateral` at `7036ace`).
-- **Plan step:** 4 (plant ID) done → next is step 5 (sim).
+- **Plan step:** 5 (sim) done → next is step 6 (port the law, `p2p_moteus.py`).
+- **Starting gains (sim):** g 80, ωn 10 → 20 Hz, ζ 1, Kf 50 → 100 %, cap 0.05 → 0.1 N·m.
+  Sim stability limit at 931 Hz: Kv = 2ζωn ≈ 500 /s (ωn 40 ok, 60 not).
 - **Plant (vs measured torque):** G₁ ≈ 2500, G₂ ≈ 2770 rev/s² per N·m
   (J 6.3e-5 / 5.75e-5 kg·m²); Coulomb ≈ 5 mN·m (fast trials), 10.0 / 4.4 mN·m
   at 0.125 rev/s; cogging ≈ 7.4 / 7.9 mN·m rms, 42–45 pk-pk, repeatable
@@ -43,7 +45,7 @@ torque command to each.
 | 2 | Loop-rate gate: ≥ 1 kHz pass, ~500 Hz marginal | **done: 931 Hz raw sockets, 469 Hz moteus library** |
 | 3 | Config: remove ±1 rev limits, torque cap, velocity limit, watchdog behaviour; save; before/after dumps in `config/` | **done** |
 | 4 | Plant ID per motor: G (accel per N·m), Coulomb friction, cogging map | **done** |
-| 5 | Sim: copy of `p2p_sim.py` with the measured plant and Pi-loop delay, to pick starting gains | |
+| 5 | Sim: copy of `p2p_sim.py` with the measured plant and Pi-loop delay, to pick starting gains | **done** |
 | 6 | Port the law: `p2p_moteus.py`, line-for-line from the CHANGE 9/10 P2P branch, same safety gates and CLI/CSV | |
 | 7 | Hands-off engage at a low torque cap: buzz, gap at rest, drift | |
 | 8 | Hand tests (user): free, taps/holds, rigid vs soft, A/B scorecard vs STM P2P | |
@@ -398,3 +400,66 @@ two runs).
 - moteus has built-in cogging compensation (`motor.cogging_dq_comp`, scale
   `motor.cogging_dq_scale`, currently 0). Not investigated; doing it on the
   Pi keeps it visible and tunable like CHANGE 10.
+
+## 2026-11-30: Step 5, simulation (`p2p_sim.py`)
+
+**What / Why.** Choose safe starting gains, and see how much the Pi-loop timing
+(one central loop; every sample is one period old when it acts) costs against
+the STM build (own data fresh, peer ~1 ms old).
+
+**Changes.** `moteus/p2p_sim.py`, a port of `ESC_based/software/p2p_sim.py`.
+Same law (CHANGE 9/10: DOB, RFOB, common/differential split, per-side G,
+cogging removed from the observer input and fed forward), in rev / N·m, with
+the measured plant. Full model list is in its docstring. Data it reads:
+`data/cogging_runs_2026-11-30.json` (the two sweeps separately; plant = run A,
+controller = run B, so the ~10 % map mismatch is in the sim).
+
+**Noise inputs** (measured from the 0 N·m settle phases of
+`logs/plant_id_20261130_192221`, shaft at rest): measured torque std
+**0.95 mN·m** per sample (STM equivalent ≈ 0.53 mN·m), velocity std
+**13 mrev/s**.
+
+**Scenarios** (scaled from the STM sim; pushes 30 mN·m so they stand above the
+cogging peaks): hands-off kick (30 mN·m, 5 ms), at rest, hold motor 2 + push
+motor 1, hand sweeps motor 1 at 3 Hz ± 0.15 rev, hand pushes motor 2 into a
+stiff wall.
+
+**Results** (default timing: 931 Hz ± 0.08 ms, command applied 0.3 ms after
+send, 1 kHz current loop, torque gain 0.85):
+
+| Gains | kick ring | rest drift | hold/push gap pk / ss | free: gap rms, hand rms | wall: hand / wall |
+|---|---|---|---|---|---|
+| g 80, ωn 20, ζ 1, Kf 50 (STM op point) | 0 | 0.2 mrev | 3.0 / 1.9 mrev | 2.7 mrev, 53 mN·m | 17.6 / 15.5 mN·m |
+| same, **no cogging comp** | 0 | **15.6 mrev** | 2.7 / 1.3 | 2.8, 53 | 22.1 / **0** (never reaches the wall) |
+| same, friction comp 100 % | 0 | 0.2 | 3.9 / 1.5 | 2.9, 56 | 17.7 / 16.3 |
+| ωn 10 | 0 | 0.2 | 11.0 / 6.6 | 10.9, 55 | 16.8 / 11.2 |
+| Kf 100 | 0 | 0.1 | 3.6 / 1.5 | 1.2, **24** | 18.0 / 10.0 |
+| Kf 150 | 0 | 1.1 | 4.0 / 1.8 | 1.0, **17.5** | 17.5 / 16.8 |
+
+- **Cogging compensation is required:** without it the shafts drift 15.6 mrev
+  (~6°) into cogging detents at rest, and a push never reaches the wall.
+- **Kf sets the felt inertia** as designed: hand torque in the 3 Hz sweep 53 →
+  24 → 17.5 mN·m rms for Kf 50 → 100 → 150 %. Kf 50 % feels like both rotors.
+  Kf ≥ 300 % adds rest drift (5–7 mrev; noise-driven common-mode wander).
+- ωn sets the gap: hold/push steady gap 6.6 / 1.9 / 0.8 mrev at ωn 10 / 20 / 30.
+
+**Stability limits** (instability = ringing that saturates the 0.1 N·m cap):
+
+| Loop | ωn (ζ 1, g 80, Kf 50) | Kf (ωn 20) | g (ωn 20) |
+|---|---|---|---|
+| 931 Hz (raw sockets) | ok ≤ 40 Hz, unstable 60 | ok ≤ 500 %, ringing 800 % | ok ≤ 500, unstable 1000 |
+| 469 Hz (moteus library) | unstable 40 Hz | ringing 500 %, unstable 800 % | unstable 500 |
+| 2 kHz (hypothetical) | (ωn 10/20 same as 931 Hz) | | |
+
+- At 931 Hz the limit is **Kv = 2ζωn ≈ 500 /s**, the same as the STM sim. The
+  STM operating point (ωn 20) keeps the same 2× margin here.
+- The library rate (469 Hz) halves the margin → confirms the raw-socket loop.
+
+**Caveats.** No structural modes (the STM sim missed the real 57 Hz buzz, so
+treat these margins as optimistic, as there). Current-loop bandwidth (1 kHz)
+and the cause of the 0.85 torque gain are assumed, not measured. The hand is a
+spring-damper, not a person.
+
+**Starting gains for steps 7–8.** Hands-off first run: g 80, **ωn 10**, ζ 1,
+Kf 50 %, cap **0.05 N·m**. Then ωn 20 (the STM op point), then Kf 100 % (half
+the felt inertia), cap 0.1 N·m. Cogging comp on from the start, friction comp off.
