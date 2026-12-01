@@ -1,0 +1,386 @@
+#!/usr/bin/env python3
+"""
+P2P bilateral control on the moteus rig: no leader, no follower. The law
+(p2p_law.py, = STM firmware CHANGE 9/10) runs here on the Pi, once per cycle,
+for both motors; each motor gets a torque command.
+
+  common mode   f_1 + f_2 -> 0   your push accelerates both shafts (force servo, Kf)
+  differential  x_1 - x_2 -> 0   the shafts stay aligned (position servo, wn / zeta)
+
+Run on the Pi from moteus/, HANDS OFF both shafts until it prints "Engaged":
+  python3 p2p_moteus.py --dry-run --duration 20     # law runs, motors get 0 torque
+  python3 p2p_moteus.py --duration 30               # defaults: wn 10, Kf 50, cap 0.05
+  python3 p2p_moteus.py --wn 20 --kf 100 --cap 0.1  # stiffer, lighter
+  python3 p2p_moteus.py --guide free                # timed cues for A/B runs
+
+Knobs (sim, change_log step 5: unstable above Kv = 2*zeta*2*pi*wn ~ 500 /s at
+931 Hz; the sim has no structural modes, so treat that as optimistic):
+  --wn     differential bandwidth, Hz (1..40)       default 10
+  --zeta   its damping (0.2..3)                     default 1
+  --kf     force gain, % of 2*G_ref (0..300)        default 50; 100 = half the felt inertia
+  --dob-g  observer cutoff, rad/s (20..500)         default 80
+  --fric   % of Coulomb friction subtracted (0..150) default 0
+  --cog    % of the cogging map compensated (0..150) default 100
+  --cap    torque clamp, N*m (<= 0.12)              default 0.05
+
+Safety (any one stops both motors; exit sends stop to both):
+  * every command carries a moteus watchdog (--watchdog, 20 ms): if this
+    process stalls, the controllers turn their drivers off (config
+    servo.timeout_mode 0) by themselves
+  * trips: no reply from a motor 3 cycles running; controller fault or mode
+    not "position"; |velocity| > 4 rev/s; |gap| > 0.25 rev; measured torque
+    beyond the cap; controller temperature > 60 C; supply outside 20-28 V
+  * engage only after both shafts are still for 0.5 s; observers start at rest
+
+Log: logs/p2p_<settings>_<stamp>.csv (one row per cycle, both motors, SI-ish
+units: rev, rev/s, N*m) and .json (settings, loop timing, gap and force
+summary, trip). See change_log.md for what every column means.
+"""
+import argparse
+import csv
+import gc
+import json
+import math
+import os
+import sys
+import time
+
+import rig
+from moteus_raw import (MODE_POSITION, MODE_STOPPED, MODE_TIMEOUT, QUERY_ONLY, STOP,
+                        Bus, Command, cycle)
+from p2p_law import CoggingMap, Gains, P2PLaw
+
+R_MODE, R_POS, R_VEL, R_TQ, R_VOLT, R_TEMP, R_FAULT, R_ENC = (
+    0x000, 0x001, 0x002, 0x003, 0x00d, 0x00e, 0x00f, 0x050)
+
+VEL_TRIP = 4.0          # rev/s (config cap 5)
+GAP_TRIP = 0.25         # rev
+TEMP_TRIP = 60.0        # C
+VOLT_RANGE = (20.0, 28.0)
+MISS_TRIP = 3           # consecutive cycles without a reply
+REPLY_TIMEOUT_S = 0.004
+STILL_VEL = 0.02        # rev/s
+STILL_TIME = 0.5        # s
+ENGAGE_TIMEOUT = 15.0   # s
+PRINT_PERIOD = 0.2      # s
+
+# Roles, as on the STM rig: motor 2 is the handle you hold (STM "B"), motor 1
+# is the "robot side" that touches things (STM "A"; no arm on it yet).
+GUIDES = {
+    "ab": [
+        (0, 5, "settle", "HANDS OFF both shafts."),
+        (5, 25, "slow_2", "Turn motor 2 SLOWLY and steadily (~1 turn per 4 s), back and forth. Hand OFF motor 1."),
+        (25, 45, "slow_1", "Turn motor 1 SLOWLY and steadily (~1 turn per 4 s), back and forth. Hand OFF motor 2."),
+        (45, 60, "push", "HOLD motor 2 firmly; push motor 1 back and forth (firm, not violent)."),
+    ],
+    "free": [
+        (0, 5, "settle", "HANDS OFF. Motor 1 must touch nothing for this whole run."),
+        (5, 35, "free", "Move motor 2 freely: slow and fast moves, reversals. Motor 1 free."),
+        (35, 40, "settle", "HANDS OFF."),
+    ],
+    "taps": [
+        (0, 5, "settle", "HANDS OFF. Rigid stop next to motor 1's handle/arm."),
+        (5, 35, "taps", "TAP motor 1 onto the stop using motor 2: quick taps, lift off fully, ~1 per s."),
+        (35, 40, "settle", "HANDS OFF."),
+    ],
+    "contact": [
+        (0, 5, "settle", "HANDS OFF. Surface (rigid or sponge) just next to motor 1's handle/arm."),
+        (5, 25, "presses", "SLOW PRESSES with motor 2: press motor 1 into the surface over ~1 s, release, repeat."),
+        (25, 33, "hold_gentle", "Press GENTLY and HOLD STEADY."),
+        (33, 36, "release", "Release fully."),
+        (36, 44, "hold_firm", "Press FIRMLY and HOLD STEADY."),
+        (44, 48, "release", "Release fully. Then hands off."),
+    ],
+}
+
+CSV_FIELDS = ["t_s", "dt_ms", "phase",
+              "x1", "v1", "tq1", "cmd1", "th1", "d1", "f1", "cog1",
+              "x2", "v2", "tq2", "cmd2", "th2", "d2", "f2", "cog2",
+              "gap"]
+
+
+class Trip(Exception):
+    pass
+
+
+def parse_args():
+    p = argparse.ArgumentParser(description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--wn", type=float, default=10.0)
+    p.add_argument("--zeta", type=float, default=1.0)
+    p.add_argument("--kf", type=float, default=50.0)
+    p.add_argument("--dob-g", type=float, default=80.0)
+    p.add_argument("--fric", type=float, default=0.0)
+    p.add_argument("--cog", type=float, default=100.0)
+    p.add_argument("--cap", type=float, default=0.05)
+    p.add_argument("--watchdog", type=float, default=0.02, help="s, per command")
+    p.add_argument("--duration", type=float, default=0.0, help="s after engage; 0 = until Ctrl+C")
+    p.add_argument("--guide", choices=sorted(GUIDES))
+    p.add_argument("--surface", choices=["air", "rigid", "sponge"])
+    p.add_argument("--dry-run", action="store_true",
+                   help="run everything, but command 0 torque (law output logged)")
+    p.add_argument("--rt", action="store_true", help="try SCHED_FIFO 50")
+    a = p.parse_args()
+    checks = [(1 <= a.wn <= 40, "--wn 1..40"), (0.2 <= a.zeta <= 3, "--zeta 0.2..3"),
+              (0 <= a.kf <= 300, "--kf 0..300"), (20 <= a.dob_g <= 500, "--dob-g 20..500"),
+              (0 <= a.fric <= 150, "--fric 0..150"), (0 <= a.cog <= 150, "--cog 0..150"),
+              (0 < a.cap <= 0.12, "--cap (0, 0.12]"), (0.005 <= a.watchdog <= 0.1, "--watchdog 0.005..0.1")]
+    for ok, msg in checks:
+        if not ok:
+            p.error(msg)
+    if a.guide:
+        a.duration = float(GUIDES[a.guide][-1][1])
+    if a.guide == "contact" and not a.surface:
+        p.error("--guide contact needs --surface rigid|sponge")
+    kv = 2 * a.zeta * 2 * math.pi * a.wn
+    if kv > 500:
+        print(f"[warn] Kv = {kv:.0f}/s is past the sim's stability limit (~500/s). Expect buzz.")
+    return a
+
+
+def meas_of(reg):
+    return (reg[R_POS], reg[R_VEL], reg[R_TQ], reg[R_ENC])
+
+
+def check(k, reg, cap):
+    """Raise Trip on any unsafe readback from motor k."""
+    if reg[R_FAULT]:
+        raise Trip(f"motor {k}: controller fault {int(reg[R_FAULT])}")
+    mode = int(reg[R_MODE])
+    if mode == MODE_TIMEOUT:
+        raise Trip(f"motor {k}: moteus watchdog fired (commands stopped arriving)")
+    if mode != MODE_POSITION:
+        raise Trip(f"motor {k}: mode {mode}, expected {MODE_POSITION}")
+    if abs(reg[R_VEL]) > VEL_TRIP:
+        raise Trip(f"motor {k}: |velocity| {abs(reg[R_VEL]):.2f} > {VEL_TRIP} rev/s")
+    if abs(reg[R_TQ]) > 1.5 * cap + 0.01:
+        raise Trip(f"motor {k}: torque readback {reg[R_TQ]:+.3f} N*m beyond the cap")
+    if reg[R_TEMP] > TEMP_TRIP:
+        raise Trip(f"motor {k}: controller {reg[R_TEMP]:.0f} C > {TEMP_TRIP} C")
+    if not VOLT_RANGE[0] <= reg[R_VOLT] <= VOLT_RANGE[1]:
+        raise Trip(f"motor {k}: supply {reg[R_VOLT]:.1f} V outside {VOLT_RANGE}")
+
+
+def preflight(buses):
+    """One query per motor: present, no fault, sane supply and temperature."""
+    for k, b in buses.items():
+        b.drain()
+    got, _ = cycle(buses, {k: QUERY_ONLY for k in buses}, 0.05)
+    for k, reg in got.items():
+        if reg is None:
+            raise Trip(f"motor {k}: no reply on {buses[k].iface} (ESC powered? CAN lead in?)")
+        if int(reg[R_MODE]) not in (MODE_STOPPED,):
+            print(f"  motor {k}: mode {int(reg[R_MODE])} -> sending stop")
+            buses[k].send(STOP, reply=False)
+        if reg[R_FAULT]:
+            raise Trip(f"motor {k}: fault {int(reg[R_FAULT])} before start")
+        if not VOLT_RANGE[0] <= reg[R_VOLT] <= VOLT_RANGE[1]:
+            raise Trip(f"motor {k}: supply {reg[R_VOLT]:.1f} V outside {VOLT_RANGE}")
+        if reg[R_TEMP] > TEMP_TRIP - 10:
+            raise Trip(f"motor {k}: controller already {reg[R_TEMP]:.0f} C")
+        print(f"  motor {k} on {buses[k].iface}: {reg[R_VOLT]:.1f} V, {reg[R_TEMP]:.0f} C, "
+              f"position {reg[R_POS]:+.3f} rev, encoder angle {reg[R_ENC]:.4f}")
+
+
+def stop_all(buses):
+    for _ in range(3):
+        for b in buses.values():
+            try:
+                b.send(STOP, reply=False)
+            except OSError:
+                pass
+        time.sleep(0.002)
+
+
+def main():
+    a = parse_args()
+    gains = Gains(wn_hz=a.wn, zeta=a.zeta, kf_pct=a.kf, dob_g=a.dob_g,
+                  fric_pct=a.fric, cog_pct=a.cog, cap=a.cap)
+    law = P2PLaw(gains, CoggingMap.load())
+    if a.rt:
+        try:
+            os.sched_setscheduler(0, os.SCHED_FIFO, os.sched_param(50))
+        except PermissionError:
+            print("[warn] --rt: not permitted, running at normal priority")
+
+    rig.LOGS.mkdir(exist_ok=True)
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    name = (f"p2p_WN{a.wn:g}_Z{a.zeta:g}_KF{a.kf:g}_G{a.dob_g:g}_FR{a.fric:g}_C{a.cog:g}"
+            f"_CAP{a.cap:g}{'_' + a.guide.upper() if a.guide else ''}"
+            f"{'_' + a.surface if a.surface else ''}{'_DRY' if a.dry_run else ''}_{stamp}")
+    print(f"P2P moteus: wn {a.wn:g} Hz, zeta {a.zeta:g}, Kf {a.kf:g} %, DOB g {a.dob_g:g} rad/s, "
+          f"fric {a.fric:g} %, cogging {a.cog:g} %, cap {a.cap:g} N*m, watchdog {1e3*a.watchdog:g} ms"
+          + ("   ** DRY RUN: 0 torque **" if a.dry_run else ""))
+
+    buses = {k: Bus(k) for k in rig.MOTORS}
+    cmds = {k: Command(a.cap, a.watchdog) for k in rig.MOTORS}
+    rows = []
+    dts = []
+    misses = {k: 0 for k in rig.MOTORS}
+    miss_total = {k: 0 for k in rig.MOTORS}
+    trip = None
+    engaged_at = None
+    t_wall = time.time()
+    status = "aborted before engage"
+    try:
+        preflight(buses)
+
+        # ---- wait until both shafts are still (commanding 0 torque) ----
+        print("HANDS OFF both shafts -- engaging once both are still...")
+        zero = {k: cmds[k].set_tau(0.0) for k in rig.MOTORS}
+        still_since = None
+        t0 = time.perf_counter()
+        while True:
+            got, _ = cycle(buses, zero, REPLY_TIMEOUT_S)
+            now = time.perf_counter()
+            if any(r is None for r in got.values()):
+                still_since = None
+                if now - t0 > 1.0 and all(r is None for r in got.values()):
+                    raise Trip("no replies while waiting to engage")
+                continue
+            for k, r in got.items():
+                if r[R_FAULT] or int(r[R_MODE]) == MODE_TIMEOUT:
+                    check(k, r, a.cap)
+            if all(abs(r[R_VEL]) < STILL_VEL for r in got.values()):
+                still_since = still_since or now
+                if now - still_since >= STILL_TIME:
+                    break
+            else:
+                still_since = None
+            if now - t0 > ENGAGE_TIMEOUT:
+                raise Trip("shafts never still for 0.5 s (hands off? something touching?)")
+
+        # ---- engaged ----
+        law.reset()
+        meas = {k: meas_of(got[k]) for k in rig.MOTORS}
+        tau = {k: 0.0 for k in rig.MOTORS}
+        engaged_at = time.perf_counter()
+        t_prev = engaged_at
+        print(f"Engaged. Ctrl+C to stop.{' Run ends after %g s.' % a.duration if a.duration else ''}\n"
+              "One hand per shaft: move one and the other follows; hold one and push the other.\n")
+        gc.collect()
+        gc.disable()
+        guide = GUIDES.get(a.guide)
+        phase, phase_name = None, ""
+        next_print = engaged_at
+        win_n, win_t = 0, engaged_at
+        while True:
+            payload = {k: cmds[k].set_tau(0.0 if a.dry_run else tau[k]) for k in rig.MOTORS}
+            got, _ = cycle(buses, payload, REPLY_TIMEOUT_S)
+            now = time.perf_counter()
+            el = now - engaged_at
+            if a.duration and el >= a.duration:
+                status = "run complete"
+                break
+            dt = now - t_prev
+            t_prev = now
+            for k, r in got.items():
+                if r is None:
+                    misses[k] += 1
+                    miss_total[k] += 1
+                    if misses[k] >= MISS_TRIP:
+                        raise Trip(f"motor {k}: no reply for {misses[k]} cycles")
+                else:
+                    misses[k] = 0
+                    check(k, r, a.cap)
+                    meas[k] = meas_of(r)
+            tau = law.step(meas, dt)
+            if abs(law.err) > GAP_TRIP and not a.dry_run:   # dry run: shafts not coupled
+                raise Trip(f"|gap| {abs(law.err):.3f} rev > {GAP_TRIP} rev")
+            dts.append(dt)
+            if guide:
+                cur = next((g for g in guide if g[0] <= el < g[1]), guide[-1])
+                if cur is not phase:
+                    phase, phase_name = cur, cur[2]
+                    print(f"\n>>> {cur[2].upper()} ({cur[1] - cur[0]} s): {cur[3]}\n", flush=True)
+            rows.append((el, 1e3 * dt, phase_name,
+                         meas[1][0] - law.x0[1], meas[1][1], meas[1][2],
+                         0.0 if a.dry_run else tau[1], meas[1][3], law.d[1], law.f[1], law.cog_ff[1],
+                         meas[2][0] - law.x0[2], meas[2][1], meas[2][2],
+                         0.0 if a.dry_run else tau[2], meas[2][3], law.d[2], law.f[2], law.cog_ff[2],
+                         law.err))
+            win_n += 1
+            if now >= next_print:
+                hz = win_n / (now - win_t) if now > win_t else 0.0
+                win_n, win_t = 0, now
+                f1, f2 = law.f[1], law.f[2]
+                tag = f" [{phase_name} {phase[1] - el:4.1f}s]" if guide else ""
+                print(f"t={el:6.1f}s{tag} | 1 {rows[-1][3]:+7.3f} 2 {rows[-1][11]:+7.3f} rev  "
+                      f"gap {1e3 * law.err:+6.2f} mrev | force 1 {1e3 * f1:+6.1f} 2 {1e3 * f2:+6.1f} "
+                      f"sum {1e3 * (f1 + f2):+6.1f} mN*m | tau {1e3 * tau[1]:+6.1f} {1e3 * tau[2]:+6.1f} "
+                      f"mN*m | {hz:4.0f} Hz", flush=True)
+                next_print = now + PRINT_PERIOD
+    except Trip as e:
+        trip = str(e)
+        status = "trip"
+        print(f"\nTRIP: {trip}. Stopping.")
+    except KeyboardInterrupt:
+        status = "interrupted"
+        print("\nStopping (Ctrl+C)...")
+    finally:
+        stop_all(buses)
+        gc.enable()
+        for b in buses.values():
+            b.close()
+
+    summary = summarize(rows, dts, miss_total, a)
+    out = dict(law="p2p_moteus", started=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t_wall)),
+               args=vars(a), gains=dict(kp=gains.kp, kv=gains.kv, kf=gains.kf),
+               rig=dict(G=rig.G, FC=rig.FC, KT=rig.KT, cogging_map=rig.COGGING_MAP.name),
+               status=status, trip=trip, summary=summary,
+               guide=[dict(name=g[2], start_s=g[0], end_s=g[1]) for g in GUIDES[a.guide]] if a.guide else None)
+    if rows:
+        with open(rig.LOGS / f"{name}.csv", "w", newline="") as fh:
+            w = csv.writer(fh)
+            w.writerow(CSV_FIELDS)
+            for r in rows:
+                w.writerow([r[0] if i == 0 else r[i] if isinstance(r[i], str) else f"{r[i]:.6g}"
+                            for i in range(len(r))])
+        (rig.LOGS / f"{name}.json").write_text(json.dumps(out, indent=1))
+        print(f"Log: logs/{name}.csv ({len(rows)} cycles) + .json")
+        print_summary(summary)
+    else:
+        print("No engaged cycles: nothing logged.")
+    return 1 if trip else 0
+
+
+def pct(xs, q):
+    xs = sorted(xs)
+    return xs[min(len(xs) - 1, int(q * (len(xs) - 1)))] if xs else float("nan")
+
+
+def summarize(rows, dts, miss_total, a):
+    if not rows:
+        return None
+    gaps = [abs(r[19]) for r in rows]
+    contact = [(r[9], r[17]) for r in rows if max(abs(r[9]), abs(r[17])) > 0.01]
+    s = dict(cycles=len(rows), seconds=rows[-1][0],
+             rate_hz=len(dts) / sum(dts) if dts else float("nan"),
+             dt_p50_ms=1e3 * pct(dts, 0.5), dt_p99_ms=1e3 * pct(dts, 0.99), dt_max_ms=1e3 * max(dts),
+             missed_replies=miss_total,
+             gap_p50_mrev=1e3 * pct(gaps, 0.5), gap_p95_mrev=1e3 * pct(gaps, 0.95),
+             gap_max_mrev=1e3 * max(gaps),
+             max_abs_cmd=max(max(abs(r[6]), abs(r[14])) for r in rows),
+             sat_pct=100.0 * sum(1 for r in rows if max(abs(r[6]), abs(r[14])) >= 0.999 * a.cap) / len(rows),
+             contact_cycles=len(contact))
+    if contact:
+        s["force_mismatch_pct"] = (100.0 * sum(abs(f1 + f2) for f1, f2 in contact)
+                                   / sum(max(abs(f1), abs(f2)) for f1, f2 in contact))
+    return s
+
+
+def print_summary(s):
+    if not s:
+        return
+    print(f"  loop: {s['rate_hz']:.0f} Hz, dt p50 {s['dt_p50_ms']:.2f} / p99 {s['dt_p99_ms']:.2f} / "
+          f"max {s['dt_max_ms']:.2f} ms, missed replies {s['missed_replies']}")
+    print(f"  gap |x1-x2|: p50 {s['gap_p50_mrev']:.2f}  p95 {s['gap_p95_mrev']:.2f}  "
+          f"max {s['gap_max_mrev']:.2f} mrev;  max |cmd| {1e3 * s['max_abs_cmd']:.1f} mN*m, "
+          f"saturated {s['sat_pct']:.1f} % of cycles")
+    if "force_mismatch_pct" in s:
+        print(f"  force |f1+f2| / |f| while pushed (>10 mN*m): {s['force_mismatch_pct']:.1f} % "
+              f"({s['contact_cycles']} cycles)")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

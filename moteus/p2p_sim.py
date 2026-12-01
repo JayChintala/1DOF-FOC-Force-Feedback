@@ -50,80 +50,29 @@ import argparse
 import json
 import math
 import random
-from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
+import rig
+from p2p_law import CoggingMap, Gains, P2PLaw
 
-G = {1: 2500.0, 2: 2770.0}          # rev/s^2 per N*m
-FC = {1: 5e-3, 2: 5e-3}             # Coulomb, N*m
+G, FC = rig.G, rig.FC               # plant = the values the law assumes
 STICK = {1: 6e-3, 2: 6e-3}          # breakaway (excluding cogging), N*m
 V_STICK = 0.005                     # rev/s: below this the shaft can stick
-V_SAT = 0.05                        # rev/s: friction-model saturation in the RFOB
 CPR = 16384
 VEL_LPF_HZ = 200.0
-VEL_NOISE = 0.013                   # rev/s std
-TQ_NOISE = 0.95e-3                  # N*m std
+VEL_NOISE = rig.VEL_NOISE           # rev/s std
+TQ_NOISE = rig.TQ_NOISE             # N*m std
 DT = 1.0 / 20000.0                  # plant step
 
 
 def load_cogging():
-    d = json.loads((HERE / "data" / "cogging_runs_2026-11-30.json").read_text())
-
-    def clean(m):
-        m = [0.0 if v is None else v for v in m]
-        mean = sum(m) / len(m)
-        return [v - mean for v in m]          # mean is friction-like; keep shape only
-    plant = {int(k): clean(v) for k, v in d["run_a"]["maps"].items()}
-    ctrl = {int(k): clean(v) for k, v in d["run_b"]["maps"].items()}
-    return plant, ctrl, d["bins"]
+    """Plant uses sweep run A, the controller sweep run B (the real mismatch)."""
+    d = json.loads((rig.DATA / "cogging_runs_2026-11-30.json").read_text())
+    plant = {int(k): CoggingMap(v) for k, v in d["run_a"]["maps"].items()}
+    ctrl = {int(k): CoggingMap(v) for k, v in d["run_b"]["maps"].items()}
+    return plant, ctrl
 
 
-COG_PLANT, COG_CTRL, BINS = load_cogging()
-
-
-def cog(table, theta):
-    """Linear interpolation of a 2048-bin map at angle theta [rev]."""
-    u = (theta % 1.0) * BINS - 0.5
-    i = math.floor(u)
-    f = u - i
-    return table[i % BINS] * (1 - f) + table[(i + 1) % BINS] * f
-
-
-class P2P:
-    """The law, as it will run on the Pi (p2p_moteus.py): one instance, both motors."""
-
-    def __init__(self, p):
-        self.p = p
-        self.z = {1: None, 2: None}
-        self.d = {1: 0.0, 2: 0.0}
-        self.x0 = None
-
-    def step(self, meas, dt):
-        p = self.p
-        g = p["g"]
-        f, d = {}, {}
-        for k in (1, 2):
-            x, v, tq, th = meas[k]
-            i_in = tq - p["cog"] * cog(COG_CTRL[k], th)
-            kk = g / G[k]
-            if self.z[k] is None:
-                self.z[k] = i_in + kk * v
-            self.z[k] += min(1.0, g * dt) * (i_in + kk * v - self.z[k])
-            d[k] = self.z[k] - kk * v
-            f[k] = -(d[k] - p["comp"] * FC[k] * max(-1.0, min(1.0, v / V_SAT)))
-        self.d = d
-        if self.x0 is None:
-            self.x0 = {k: meas[k][0] for k in (1, 2)}
-        e = (meas[1][0] - self.x0[1]) - (meas[2][0] - self.x0[2])
-        de = meas[1][1] - meas[2][1]
-        com = p["kf"] * (f[1] + f[2])
-        ddx = {1: 0.5 * (com - p["kp"] * e - p["kv"] * de),
-               2: 0.5 * (com + p["kp"] * e + p["kv"] * de)}
-        out = {}
-        for k in (1, 2):
-            tau = ddx[k] / G[k] + d[k] + p["cog"] * cog(COG_CTRL[k], meas[k][3])
-            out[k] = max(-p["cap"], min(p["cap"], tau))
-        return out, f
+COG_PLANT, COG_CTRL = load_cogging()
 
 
 def simulate(p, scenario, T, tm, seed=1, theta0=(0.13, 0.61)):
@@ -134,7 +83,7 @@ def simulate(p, scenario, T, tm, seed=1, theta0=(0.13, 0.61)):
     tq_act = {1: 0.0, 2: 0.0}
     tq_ref = {1: 0.0, 2: 0.0}
     th0 = {1: theta0[0], 2: theta0[1]}
-    law = P2P(p)
+    law = P2PLaw(p, COG_CTRL)
     a_v = DT / (DT + 1.0 / (2 * math.pi * VEL_LPF_HZ))
     a_i = DT / (DT + 1.0 / (2 * math.pi * tm["i_bw"]))
     cmd_pending = {1: 0.0, 2: 0.0}
@@ -150,7 +99,7 @@ def simulate(p, scenario, T, tm, seed=1, theta0=(0.13, 0.61)):
         if t >= next_send:
             if meas is not None:
                 dt = (t - last_meas_t) if last_meas_t is not None else tm["ts"]
-                cmd_pending, _ = law.step(meas, max(dt, 1e-4))
+                cmd_pending = law.step(meas, max(dt, 1e-4))
                 last_meas_t = t
             apply_at = t + tm["d_cmd"]
             next_send = t + max(0.3e-3, rnd.gauss(tm["ts"], tm["jitter"]))
@@ -167,7 +116,7 @@ def simulate(p, scenario, T, tm, seed=1, theta0=(0.13, 0.61)):
         ext = scenario(t, x, v)
         for k in (1, 2):
             tq_act[k] += a_i * (tm["tq_gain"] * tq_ref[k] - tq_act[k])
-            drive = tq_act[k] + ext[k] - cog(COG_PLANT[k], th0[k] + x[k])
+            drive = tq_act[k] + ext[k] - COG_PLANT[k](th0[k] + x[k])
             if abs(v[k]) < V_STICK and abs(drive) < STICK[k]:
                 v[k] = 0.0
             else:
@@ -255,7 +204,7 @@ def metrics(p, tm):
     sl = [r for r in lg if r[0] >= 1.0]
     out["free_err_rms"] = math.sqrt(mean((r[1] - r[2]) ** 2 for r in sl))
     out["hand_rms"] = math.sqrt(mean(r[7] ** 2 for r in sl))
-    out["sat"] = mean(1.0 if max(abs(r[5]), abs(r[6])) >= 0.99 * p["cap"] * tm["tq_gain"] else 0.0 for r in sl)
+    out["sat"] = mean(1.0 if max(abs(r[5]), abs(r[6])) >= 0.99 * p.cap * tm["tq_gain"] else 0.0 for r in sl)
     lg = simulate(p, hold_and_push(), 2.0, tm)
     out["give_peak"] = max(r[1] - r[2] for r in lg if r[0] < 1.5)
     out["give_ss"] = mean(r[1] - r[2] for r in lg if 1.2 <= r[0] < 1.5)
@@ -270,10 +219,8 @@ def metrics(p, tm):
 
 
 def p2p(g=80.0, wn_hz=20.0, zeta=1.0, kf_pct=50.0, comp=0.0, cog_comp=1.0, cap=0.1):
-    wn = 2 * math.pi * wn_hz
-    return {"g": g, "kp": wn * wn, "kv": 2 * zeta * wn,
-            "kf": kf_pct / 100.0 * 2 * max(G.values()), "comp": comp, "cog": cog_comp,
-            "cap": cap}
+    return Gains(wn_hz=wn_hz, zeta=zeta, kf_pct=kf_pct, dob_g=g, fric_pct=100.0 * comp,
+                 cog_pct=100.0 * cog_comp, cap=cap)
 
 
 def timing(ts=1.074e-3, jitter=0.08e-3, d_cmd=0.3e-3, i_bw=1000.0, tq_gain=0.85):

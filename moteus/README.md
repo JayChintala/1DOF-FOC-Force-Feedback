@@ -29,6 +29,12 @@ and how they were fixed.
 | Path | What |
 |---|---|
 | `change_log.md` | Running log: plan, changes, tests, results. Newest entry at the bottom. |
+| `p2p_moteus.py` | **The P2P run script** (engage, ~1 kHz loop, trips, guides, logging). `--help` for knobs. |
+| `p2p_law.py` | The P2P law (DOB, RFOB, mode split, cogging). Shared by the run script and the sim. |
+| `moteus_raw.py` | Lean raw-SocketCAN driver used by the loop. `--selftest` checks it against the moteus library. |
+| `rig.py` | Every rig constant (IDs, interfaces, Kt, G, friction, data paths), with its source. |
+| `p2p_sim.py` | Offline sim of the same law on the measured plant and Pi-loop timing. |
+| `data/` | Measured maps used by the code (cogging). |
 | `config/` | Full controller config dumps (`moteus_tool --dump-config`), dated. Restore with `--write-config`. |
 | `pi_setup/` | Pi CAN setup (interface names, bring-up service, ID check) + `install.sh`. |
 | `tools/` | Bench and diagnostic scripts. |

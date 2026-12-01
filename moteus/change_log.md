@@ -12,7 +12,8 @@ and **Open** (what it left unresolved). Commits are given where there is one.
 ## Current state (update with every entry)
 
 - **Branch:** `moteus` (from `feature/p2p-dob-bilateral` at `7036ace`).
-- **Plan step:** 5 (sim) done → next is step 6 (port the law, `p2p_moteus.py`).
+- **Plan step:** 6 (code) written, not yet run on the motors → next is step 7
+  (hands-off: `--dry-run` first, then low-cap engage).
 - **Starting gains (sim):** g 80, ωn 10 → 20 Hz, ζ 1, Kf 50 → 100 %, cap 0.05 → 0.1 N·m.
   Sim stability limit at 931 Hz: Kv = 2ζωn ≈ 500 /s (ωn 40 ok, 60 not).
 - **Plant (vs measured torque):** G₁ ≈ 2500, G₂ ≈ 2770 rev/s² per N·m
@@ -28,7 +29,8 @@ and **Open** (what it left unresolved). Commits are given where there is one.
   motor 2 also `id.id 2`. Dumps: `config/idN_factory_*.cfg`, `config/idN_step3_*.cfg`.
 - **Torque command path:** position mode, kp = kd = 0, feedforward torque
   (current mode has **no watchdog**; see step 3).
-- **Control code:** none yet. Tools only (`tools/`).
+- **Control code:** `p2p_moteus.py` + `p2p_law.py` + `moteus_raw.py` + `rig.py`
+  (step 6). Not yet run with torque.
 
 ## Plan (approved 2026-11-30)
 
@@ -46,7 +48,7 @@ torque command to each.
 | 3 | Config: remove ±1 rev limits, torque cap, velocity limit, watchdog behaviour; save; before/after dumps in `config/` | **done** |
 | 4 | Plant ID per motor: G (accel per N·m), Coulomb friction, cogging map | **done** |
 | 5 | Sim: copy of `p2p_sim.py` with the measured plant and Pi-loop delay, to pick starting gains | **done** |
-| 6 | Port the law: `p2p_moteus.py`, line-for-line from the CHANGE 9/10 P2P branch, same safety gates and CLI/CSV | |
+| 6 | Port the law: `p2p_moteus.py`, line-for-line from the CHANGE 9/10 P2P branch, same safety gates and CLI/CSV | **written** (CSV in physical units, not the STM layout: see entry) |
 | 7 | Hands-off engage at a low torque cap: buzz, gap at rest, drift | |
 | 8 | Hand tests (user): free, taps/holds, rigid vs soft, A/B scorecard vs STM P2P | |
 | 9 | Log results here and in `../Peer_to_Peer/testing.md`; commit | |
@@ -463,3 +465,73 @@ spring-damper, not a person.
 **Starting gains for steps 7–8.** Hands-off first run: g 80, **ωn 10**, ζ 1,
 Kf 50 %, cap **0.05 N·m**. Then ωn 20 (the STM op point), then Kf 100 % (half
 the felt inertia), cap 0.1 N·m. Cogging comp on from the start, friction comp off.
+
+## 2026-11-30: Step 6, the P2P code
+
+**What / Why.** The P2P law on the Pi, with its own lean CAN layer (step 2: the
+moteus library halves the loop rate; step 5: that halves the stable gain range).
+
+**Changes** (all new, in `moteus/`):
+
+| File | What |
+|---|---|
+| `rig.py` | Every rig constant, each with its source step: IDs, interfaces, Kt, G, G_REF, FC, friction saturation, cogging-map path, config caps, noise. |
+| `p2p_law.py` | `Gains`, `CoggingMap`, `P2PLaw`: the CHANGE 9/10 law in rev / N·m. **Shared by the sim and the run script**, so what is simulated is what runs. |
+| `moteus_raw.py` | Raw SocketCAN driver: one socket per bus with a kernel filter for that motor's replies; prebuilt command (only the 4 feedforward-torque bytes change per cycle); multiplex reply parser with moteus's integer scaling; `cycle()` sends both and waits for both. |
+| `p2p_moteus.py` | Preflight, engage, loop, trips, guides, logging (below). |
+| `p2p_sim.py` | Now imports `p2p_law` and `rig` (its own law copy removed). Output identical to before the refactor (same table to every digit). |
+
+**Command frame** (every cycle, each motor): mode 10; position NaN, velocity 0,
+**feedforward torque τ**, kp_scale 0, kd_scale 0, maximum_torque = cap;
+watchdog (default 20 ms); plus a query of mode, position, velocity, torque,
+voltage, temperature, fault, and raw encoder angle (0x050, for the cogging map).
+
+**`moteus_raw.py --selftest`** (on the Pi, query only): command bytes identical
+to the library's `make_position` for τ = 0, 0.0123, −0.05; live replies from
+both motors parsed identically to `moteus.parse_registers`. **PASS.**
+- Bug it caught: moteus **scales integer registers** (voltage int8 is 0.5 V per
+  count). The first parser returned raw integers (voltage would have read
+  49 V and tripped). Fixed with a per-register scale table; unknown integer
+  registers raise.
+
+**`p2p_moteus.py` behaviour:**
+1. **Preflight** (one query each): reply present, no fault, 20–28 V, < 50 °C;
+   a controller not in mode 0 gets a stop.
+2. **Engage:** command 0 torque until both |v| < 0.02 rev/s for 0.5 s
+   (15 s timeout), then reset the observers (start at rest) and zero the gap.
+3. **Loop**, as fast as the bus allows (~1 kHz expected): send both commands,
+   wait ≤ 4 ms for both replies, step the law with the measured dt.
+4. **Trips** (stop both, exit 1): 3 cycles running with no reply from a
+   motor; controller fault; mode not 10 (mode 11 = the moteus watchdog fired);
+   |v| > 4 rev/s; |gap| > 0.25 rev (not in dry run: shafts are not coupled);
+   |measured torque| > 1.5 × cap + 10 mN·m; > 60 °C; supply outside 20–28 V.
+5. **Exit** (end, trip, Ctrl+C, any exception): stop ×3 to both. Independently,
+   the 20 ms watchdog turns a controller off if this process stops sending.
+6. **`--dry-run`:** everything runs and is logged, but 0 torque is sent.
+7. GC disabled during the loop; `--rt` tries SCHED_FIFO.
+
+**Log format (changed from the STM CSV on purpose).** `p2p_ab.py` and the
+STM `RunLog` columns are in counts (4000/rev) and A, and the analysis assumes
+the STM ripple orders; feeding it moteus data would give wrong numbers
+silently. Instead: one row per Pi cycle, both motors, in rev / rev/s / N·m:
+
+| Column | Meaning |
+|---|---|
+| `t_s`, `dt_ms` | time since engage; this cycle's period |
+| `phase` | guide phase name (empty without `--guide`) |
+| `xN`, `vN` | position (rev, zeroed at engage), velocity (rev/s) |
+| `tqN`, `cmdN` | measured torque, commanded torque (0 in dry run) [N·m] |
+| `thN` | raw encoder angle (rev) |
+| `dN`, `fN`, `cogN` | observer disturbance, estimated external torque, cogging feedforward [N·m] |
+| `gap` | x1 − x2 (rev) |
+
+The `.json` has args, gains (Kp, Kv, Kf), rig constants, status, trip and a
+summary: loop rate and dt p50/p99/max, missed replies, gap p50/p95/max, max
+|cmd|, % saturated, force mismatch |f1+f2| / max|f| while pushed (> 10 mN·m).
+An analysis port of `p2p_ab.py` will come with the hand tests.
+
+**Roles in the guides:** motor 2 is the handle you hold (STM "B"); motor 1 is
+the "robot side" (STM "A"). Same guide names (`ab`, `free`, `taps`, `contact`).
+
+**Not yet run with torque.** Next (step 7): `--dry-run` hands off, then a
+low-cap engage.
