@@ -4,6 +4,8 @@ Two B-G431B-ESC1 boards (motor **A** = ESC 1, node 0, 3D-printed arm; motor **B*
 
 **Active work is on branch `feature/p2p-dob-bilateral`.** `ESC_based/` is the current system; the top-level `STM32/` and `software/` are the older Pi-computes-everything design.
 
+**New rig (from 2026-11-30): `moteus/`.** P2P DOB port to an mjbots dev kit (2× mj5208 on moteus c1, IDs 1/2, Pi interfaces `moteus1`/`moteus2`, CAN at 1 Mbit/s without BRS). Read `moteus/change_log.md` first: plan, status and every change/test/result. All moteus code goes in that folder; get the user's approval on a plan before code changes there.
+
 ## Read these first
 
 | Question | Where |
