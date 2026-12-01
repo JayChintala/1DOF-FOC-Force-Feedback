@@ -151,7 +151,8 @@ async def main():
                             rows += mine
                             a1, n1 = fit_accel(mine, 1, args.skip_ms / 1e3)
                             a2, n2 = fit_accel(mine, 2, args.skip_ms / 1e3)
-                            ph1 = [r for r in mine if r["phase"] == 1][len(mine) // 10:]
+                            ph1 = [r for r in mine if r["phase"] == 1]
+                            ph1 = ph1[len(ph1) // 10:]          # drop the current-loop rise
                             f = dict(trial=trial_no, motor=mid, path=path, tau=tau,
                                      sign=sign, t1=t1, n1=n1, n2=n2, a1=a1, a2=a2,
                                      q_A_mean=float(np.nanmean([r["q_A"] for r in ph1])),
