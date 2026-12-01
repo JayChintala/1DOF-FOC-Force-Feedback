@@ -20,7 +20,7 @@ and the measured q current, torque register and fitted acceleration are
 compared. If they agree, position mode adds nothing to the torque path.
 
 Outputs G = 1/J [rev/s^2 per N*m] and Fc [N*m] per motor and per path.
-Torques are small (default 5/10/20 mN*m); velocity stays under --vmax.
+Torques are small (default 20/30/40 mN*m; below ~15 mN*m the shaft does not break away); velocity stays under --vmax.
 Everything ends with a stop command. CAN-FD without BRS (1 Mbit/s).
 
 Usage (on the Pi):
@@ -113,6 +113,8 @@ def fit_accel(rows, phase, skip_s):
         return None, len(seg)
     t = np.array([r["t"] for r in seg])
     p = np.array([r["pos"] for r in seg])
+    ok = ~np.isnan(p)
+    t, p = t[ok], p[ok]
     a2 = np.polyfit(t - t[0], p, 2)[0]
     return 2.0 * a2, len(seg)                   # rev/s^2
 
@@ -121,10 +123,10 @@ async def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--ids", type=int, nargs="+", default=[1, 2])
-    ap.add_argument("--levels", type=float, nargs="+", default=[0.005, 0.01, 0.02],
+    ap.add_argument("--levels", type=float, nargs="+", default=[0.02, 0.03, 0.04],
                     help="torque levels [N*m]")
     ap.add_argument("--reps", type=int, default=3, help="per level, sign and path")
-    ap.add_argument("--vmax", type=float, default=2.0, help="end phase 1 at [rev/s]")
+    ap.add_argument("--vmax", type=float, default=3.0, help="end phase 1 at [rev/s]")
     ap.add_argument("--tmax", type=float, default=0.25, help="max phase 1 [s]")
     ap.add_argument("--skip-ms", type=float, default=10.0)
     ap.add_argument("--settle", type=float, default=0.4, help="[s] at 0 torque")
@@ -152,8 +154,9 @@ async def main():
                             ph1 = [r for r in mine if r["phase"] == 1][len(mine) // 10:]
                             f = dict(trial=trial_no, motor=mid, path=path, tau=tau,
                                      sign=sign, t1=t1, n1=n1, n2=n2, a1=a1, a2=a2,
-                                     q_A_mean=float(np.mean([r["q_A"] for r in ph1])),
-                                     torque_mean=float(np.mean([r["torque"] for r in ph1])),
+                                     q_A_mean=float(np.nanmean([r["q_A"] for r in ph1])),
+                                     torque_mean=float(np.nanmean([r["torque"] for r in ph1])),
+                                     n_nan=int(sum(math.isnan(r["q_A"]) for r in mine)),
                                      vpeak=max(abs(r["vel"]) for r in mine))
                             if a1 is not None and a2 is not None and a1 != a2:
                                 J_rev = 2 * sign * tau / (a1 - a2)       # N*m per rev/s^2
@@ -167,7 +170,7 @@ async def main():
                                   f"q={f['q_A_mean']:+.3f}A tq={f['torque_mean']:+.4f} "
                                   f"G={f.get('G_rev', float('nan')):.0f} "
                                   f"Fc={1e3*f.get('Fc', float('nan')):.2f}mNm "
-                                  f"vpk={f['vpeak']:.2f}", flush=True)
+                                  f"vpk={f['vpeak']:.2f} nan={f['n_nan']}", flush=True)
     finally:
         for c in ctrls.values():
             await c.set_stop()
