@@ -30,7 +30,7 @@ Safety (any one stops both motors; exit sends stop to both):
   * trips: no reply from a motor 3 cycles running; controller fault or mode
     not "position"; |velocity| > 4 rev/s; |gap| > 0.25 rev; measured torque
     beyond the cap; controller temperature > 60 C; supply outside 20-28 V
-  * engage only after both shafts are still for 0.5 s; observers start at rest
+  * engage only after neither shaft moves > 2 mrev for 0.5 s; observers start at rest
 
 Log: logs/p2p_<settings>_<stamp>.csv (one row per cycle, both motors, SI-ish
 units: rev, rev/s, N*m) and .json (settings, loop timing, gap and force
@@ -59,7 +59,7 @@ TEMP_TRIP = 60.0        # C
 VOLT_RANGE = (20.0, 28.0)
 MISS_TRIP = 3           # consecutive cycles without a reply
 REPLY_TIMEOUT_S = 0.004
-STILL_VEL = 0.02        # rev/s
+STILL_POS = 0.002       # rev: max movement within the still window
 STILL_TIME = 0.5        # s
 ENGAGE_TIMEOUT = 15.0   # s
 PRINT_PERIOD = 0.2      # s
@@ -232,26 +232,29 @@ def main():
         gc.collect()
         gc.disable()
         print("HANDS OFF both shafts -- engaging once both are still...")
+        # "Still" = neither shaft has moved more than STILL_POS since the window
+        # began, for STILL_TIME. Judged on position, not velocity: the velocity
+        # reading's noise (13 mrev/s rms) crosses any useful per-sample threshold
+        # every few cycles, so a per-sample velocity test almost never passes
+        # (first live engage 2026-11-30 timed out that way).
         zero = {k: cmds[k].set_tau(0.0) for k in rig.MOTORS}
-        still_since = None
+        win_start, win_pos = None, None
         t0 = time.perf_counter()
         while True:
             got, _ = cycle(buses, zero, REPLY_TIMEOUT_S)
             now = time.perf_counter()
             if any(r is None for r in got.values()):
-                still_since = None
                 if now - t0 > 1.0 and all(r is None for r in got.values()):
                     raise Trip("no replies while waiting to engage")
                 continue
             for k, r in got.items():
                 if r[R_FAULT] or int(r[R_MODE]) == MODE_TIMEOUT:
                     check(k, r, a.cap)
-            if all(abs(r[R_VEL]) < STILL_VEL for r in got.values()):
-                still_since = still_since or now
-                if now - still_since >= STILL_TIME:
-                    break
-            else:
-                still_since = None
+            pos = {k: r[R_POS] for k, r in got.items()}
+            if win_pos is None or any(abs(pos[k] - win_pos[k]) > STILL_POS for k in pos):
+                win_start, win_pos = now, pos          # moved: restart the window
+            elif now - win_start >= STILL_TIME:
+                break
             if now - t0 > ENGAGE_TIMEOUT:
                 raise Trip("shafts never still for 0.5 s (hands off? something touching?)")
 
