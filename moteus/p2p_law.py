@@ -52,6 +52,30 @@ class Gains:
         return self.kf_pct / 100.0 * 2 * rig.G_REF
 
 
+class DiffVelocity:
+    """Velocity from position differences, computed on the Pi.
+
+    Why not the controller's velocity register: at 26.8 Hz it lags the
+    position by 34 deg and reads 16 % low (heavily filtered inside moteus),
+    while the position register matches the raw encoder to 0.4 deg
+    (change_log step 7). That lag made wn 20 oscillate. The first-difference
+    lags half a cycle (~0.9 ms at 573 Hz); its quantization noise is
+    1/16384 rev per cycle (~0.035 rev/s per count at 1.74 ms).
+    alpha: EMA weight of the new difference (1.0 = no smoothing)."""
+
+    def __init__(self, alpha=1.0):
+        self.alpha = alpha
+        self.x = None
+        self.v = 0.0
+
+    def update(self, x, dt):
+        if self.x is not None and dt > 0:
+            raw = (x - self.x) / dt
+            self.v += self.alpha * (raw - self.v)
+        self.x = x
+        return self.v
+
+
 class CoggingMap:
     """Torque needed to turn [N*m] vs raw encoder angle, linear interpolation.
     The map's mean (a friction-like offset of the sweep) is removed."""

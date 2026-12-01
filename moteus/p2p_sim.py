@@ -20,10 +20,18 @@ What it models, with the value and where it came from (moteus/change_log.md):
              k_tq = --tq-gain of the command (0.85: measured torque was ~83 %
              of command while accelerating, step 4a). The observers use the
              MEASURED torque = actual + 0.95 mN*m white noise (step 5 noise)
-  sensing    position quantized to 1/16384 rev; velocity = 200 Hz low-pass of
-             the true velocity (moteus PLL) + 13 mrev/s noise (step 5 noise)
-  timing     ONE Pi loop for both motors, period --ts (default 1.074 ms =
-             931 Hz, step 2 raw sockets) with --jitter. Each cycle: the Pi
+  sensing    position quantized to 1/16384 rev, not lagged (the position
+             register matches the raw encoder to 0.4 deg at 26.8 Hz, step 7).
+             Velocity REGISTER = 200 Hz low-pass + 2.7 ms delay + 13 mrev/s
+             noise; TORQUE reading = actual torque delayed 2.0 ms + 0.95 mN*m
+             noise. Both lags were measured from the 26.8 Hz oscillation in
+             step 7 (velocity 34 deg behind position; torque reading 20 deg
+             behind the applied command). Without them the sim called wn 20
+             stable; with them it reproduces the bench.
+             vel="pi" (default, as p2p_moteus.py): the law gets velocity from
+             p2p_law.DiffVelocity on the sampled positions, not the register.
+  timing     ONE Pi loop for both motors, period ts (default 1.745 ms = the
+             573 Hz measured in step 7) with jitter. Each cycle: the Pi
              sends both commands; each controller applies its command and
              samples its state --d-cmd after the send; the Pi computes the
              next commands from those samples and sends them one period
@@ -52,7 +60,9 @@ import math
 import random
 
 import rig
-from p2p_law import CoggingMap, Gains, P2PLaw
+from collections import deque
+
+from p2p_law import CoggingMap, DiffVelocity, Gains, P2PLaw
 
 G, FC = rig.G, rig.FC               # plant = the values the law assumes
 STICK = {1: 6e-3, 2: 6e-3}          # breakaway (excluding cogging), N*m
@@ -90,7 +100,13 @@ def simulate(p, scenario, T, tm, seed=1, theta0=(0.13, 0.61)):
     next_send = 0.0
     apply_at = None
     meas = None
+    t_samp = t_samp_prev = None
     last_meas_t = None
+    nv = max(1, round(tm["v_delay"] / DT))
+    nt = max(1, round(tm["tq_delay"] / DT))
+    vbuf = {k: deque([0.0] * nv, maxlen=nv) for k in (1, 2)}     # velocity register delay
+    tbuf = {k: deque([0.0] * nt, maxlen=nt) for k in (1, 2)}     # torque reading delay
+    vest = {k: DiffVelocity(tm["vel_alpha"]) for k in (1, 2)}
     log = []
     steps = int(T / DT)
     for s in range(steps):
@@ -99,7 +115,12 @@ def simulate(p, scenario, T, tm, seed=1, theta0=(0.13, 0.61)):
         if t >= next_send:
             if meas is not None:
                 dt = (t - last_meas_t) if last_meas_t is not None else tm["ts"]
-                cmd_pending = law.step(meas, max(dt, 1e-4))
+                m = meas
+                if tm["vel"] == "pi":
+                    ds = (t_samp - t_samp_prev) if t_samp_prev is not None else tm["ts"]
+                    m = {k: (meas[k][0], vest[k].update(meas[k][0], ds), meas[k][2], meas[k][3])
+                         for k in (1, 2)}
+                cmd_pending = law.step(m, max(dt, 1e-4))
                 last_meas_t = t
             apply_at = t + tm["d_cmd"]
             next_send = t + max(0.3e-3, rnd.gauss(tm["ts"], tm["jitter"]))
@@ -108,9 +129,10 @@ def simulate(p, scenario, T, tm, seed=1, theta0=(0.13, 0.61)):
             apply_at = None
             for k in (1, 2):
                 tq_ref[k] = cmd_pending[k]
+            t_samp_prev, t_samp = t_samp, t
             meas = {k: (math.floor((th0[k] + x[k]) * CPR) / CPR - th0[k],
-                        vf[k] + rnd.gauss(0.0, VEL_NOISE),
-                        tq_act[k] + rnd.gauss(0.0, TQ_NOISE),
+                        vbuf[k][0] + rnd.gauss(0.0, VEL_NOISE),
+                        tbuf[k][0] + rnd.gauss(0.0, TQ_NOISE),
                         th0[k] + x[k]) for k in (1, 2)}
         # plant
         ext = scenario(t, x, v)
@@ -124,6 +146,8 @@ def simulate(p, scenario, T, tm, seed=1, theta0=(0.13, 0.61)):
                 v[k] += G[k] * (drive - FC[k] * sgn) * DT
                 x[k] += v[k] * DT
             vf[k] += a_v * (v[k] - vf[k])
+            vbuf[k].append(vf[k])
+            tbuf[k].append(tq_act[k])
         if s % 20 == 0:
             log.append((t, x[1], x[2], v[1], v[2], tq_act[1], tq_act[2], ext[1], ext[2]))
     return log
@@ -223,8 +247,12 @@ def p2p(g=80.0, wn_hz=20.0, zeta=1.0, kf_pct=50.0, comp=0.0, cog_comp=1.0, cap=0
                  cog_pct=100.0 * cog_comp, cap=cap)
 
 
-def timing(ts=1.074e-3, jitter=0.08e-3, d_cmd=0.3e-3, i_bw=1000.0, tq_gain=0.85):
-    return {"ts": ts, "jitter": jitter, "d_cmd": d_cmd, "i_bw": i_bw, "tq_gain": tq_gain}
+def timing(ts=1.745e-3, jitter=0.1e-3, d_cmd=0.3e-3, i_bw=1000.0, tq_gain=0.85,
+           v_delay=2.7e-3, tq_delay=2.0e-3, vel="pi", vel_alpha=1.0):
+    """Defaults = the rig as measured in step 7 (573 Hz loop, sensing lags),
+    with velocity computed on the Pi as p2p_moteus.py does."""
+    return {"ts": ts, "jitter": jitter, "d_cmd": d_cmd, "i_bw": i_bw, "tq_gain": tq_gain,
+            "v_delay": v_delay, "tq_delay": tq_delay, "vel": vel, "vel_alpha": vel_alpha}
 
 
 def header():
@@ -253,15 +281,20 @@ def main():
     ap.add_argument("--timing", action="store_true")
     a = ap.parse_args()
     tm = timing()
+    reg = timing(vel="reg")
     header()
-    row("STM op point: g80 wn20 z1 Kf50", metrics(p2p(), tm))
-    row("  same, no cogging comp", metrics(p2p(cog_comp=0.0), tm))
-    row("  same, friction comp 100 %", metrics(p2p(comp=1.0), tm))
-    row("soft: g80 wn10 z1 Kf50", metrics(p2p(wn_hz=10.0), tm))
+    print("-- velocity from the moteus register (what step 7 first ran; bench: wn20 unstable)")
+    for wn, kf in ((10.0, 100.0), (20.0, 50.0), (20.0, 100.0)):
+        row(f"  reg vel: g80 wn{wn:g} z1 Kf{kf:g}", metrics(p2p(wn_hz=wn, kf_pct=kf), reg))
+    print("-- velocity computed on the Pi (p2p_law.DiffVelocity, the default)")
+    for wn, kf in ((10.0, 100.0), (20.0, 50.0), (20.0, 100.0), (30.0, 100.0), (40.0, 100.0)):
+        row(f"  Pi vel: g80 wn{wn:g} z1 Kf{kf:g}", metrics(p2p(wn_hz=wn, kf_pct=kf), tm))
+    row("  Pi vel: wn20 Kf100, no cogging comp", metrics(p2p(kf_pct=100.0, cog_comp=0.0), tm))
+    row("  Pi vel: wn20 Kf100, friction comp 100 %", metrics(p2p(kf_pct=100.0, comp=1.0), tm))
     if a.timing:
-        for ts, lab in ((0.5e-3, "2 kHz"), (1.074e-3, "931 Hz"), (2.13e-3, "469 Hz (library)")):
-            for wn in (10.0, 20.0):
-                row(f"wn{wn:g} @ {lab}", metrics(p2p(wn_hz=wn), timing(ts=ts)))
+        for ts, lab in ((1.074e-3, "931 Hz"), (1.745e-3, "573 Hz"), (2.13e-3, "469 Hz")):
+            for wn in (20.0, 30.0):
+                row(f"Pi vel wn{wn:g} Kf100 @ {lab}", metrics(p2p(wn_hz=wn, kf_pct=100.0), timing(ts=ts)))
     if a.sweep:
         for g in (40.0, 80.0, 150.0, 250.0):
             row(f"g{g:g} wn20 z1 Kf50", metrics(p2p(g=g), tm))

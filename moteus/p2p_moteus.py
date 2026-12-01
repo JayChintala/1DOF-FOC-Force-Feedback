@@ -49,7 +49,7 @@ import time
 import rig
 from moteus_raw import (MODE_POSITION, MODE_STOPPED, MODE_TIMEOUT, QUERY_ONLY, STOP,
                         Bus, Command, cycle)
-from p2p_law import CoggingMap, Gains, P2PLaw
+from p2p_law import CoggingMap, DiffVelocity, Gains, P2PLaw
 
 R_MODE, R_POS, R_VEL, R_TQ, R_VOLT, R_TEMP, R_FAULT, R_ENC = (
     0x000, 0x001, 0x002, 0x003, 0x00d, 0x00e, 0x00f, 0x050)
@@ -104,7 +104,7 @@ GUIDES = {
 CSV_FIELDS = ["t_s", "dt_ms", "phase",
               "x1", "v1", "tq1", "cmd1", "th1", "d1", "f1", "cog1",
               "x2", "v2", "tq2", "cmd2", "th2", "d2", "f2", "cog2",
-              "gap"]
+              "gap", "vreg1", "vreg2"]      # vN = velocity the law used; vregN = moteus register
 
 
 class Trip(Exception):
@@ -127,12 +127,19 @@ def parse_args():
     p.add_argument("--surface", choices=["air", "rigid", "sponge"])
     p.add_argument("--dry-run", action="store_true",
                    help="run everything, but command 0 torque (law output logged)")
+    p.add_argument("--vel", choices=["pi", "reg"], default="pi",
+                   help="velocity the law uses: pi = position differences on the Pi "
+                        "(default); reg = moteus velocity register (lags 34 deg at "
+                        "27 Hz; made wn 20 oscillate, change_log step 7)")
+    p.add_argument("--vel-alpha", type=float, default=1.0,
+                   help="EMA weight of each new position difference (1 = none)")
     p.add_argument("--rt", action="store_true", help="try SCHED_FIFO 50")
     a = p.parse_args()
     checks = [(1 <= a.wn <= 40, "--wn 1..40"), (0.2 <= a.zeta <= 3, "--zeta 0.2..3"),
               (0 <= a.kf <= 300, "--kf 0..300"), (20 <= a.dob_g <= 500, "--dob-g 20..500"),
               (0 <= a.fric <= 150, "--fric 0..150"), (0 <= a.cog <= 150, "--cog 0..150"),
-              (0 < a.cap <= 0.12, "--cap (0, 0.12]"), (0.005 <= a.watchdog <= 0.1, "--watchdog 0.005..0.1")]
+              (0 < a.cap <= 0.12, "--cap (0, 0.12]"), (0.005 <= a.watchdog <= 0.1, "--watchdog 0.005..0.1"),
+              (0 < a.vel_alpha <= 1, "--vel-alpha (0, 1]")]
     for ok, msg in checks:
         if not ok:
             p.error(msg)
@@ -215,9 +222,11 @@ def main():
     stamp = time.strftime("%Y%m%d_%H%M%S")
     name = (f"p2p_WN{a.wn:g}_Z{a.zeta:g}_KF{a.kf:g}_G{a.dob_g:g}_FR{a.fric:g}_C{a.cog:g}"
             f"_CAP{a.cap:g}{'_' + a.guide.upper() if a.guide else ''}"
-            f"{'_' + a.surface if a.surface else ''}{'_DRY' if a.dry_run else ''}_{stamp}")
+            f"{'_' + a.surface if a.surface else ''}{'_VREG' if a.vel == 'reg' else ''}"
+            f"{'_DRY' if a.dry_run else ''}_{stamp}")
     print(f"P2P moteus: wn {a.wn:g} Hz, zeta {a.zeta:g}, Kf {a.kf:g} %, DOB g {a.dob_g:g} rad/s, "
-          f"fric {a.fric:g} %, cogging {a.cog:g} %, cap {a.cap:g} N*m, watchdog {1e3*a.watchdog:g} ms"
+          f"fric {a.fric:g} %, cogging {a.cog:g} %, cap {a.cap:g} N*m, watchdog {1e3*a.watchdog:g} ms, "
+          f"velocity {a.vel}"
           + ("   ** DRY RUN: 0 torque **" if a.dry_run else ""))
 
     buses = {k: Bus(k) for k in rig.MOTORS}
@@ -271,6 +280,13 @@ def main():
               "One hand per shaft: move one and the other follows; hold one and push the other.\n")
         law.reset()
         meas = {k: meas_of(got[k]) for k in rig.MOTORS}
+        vreg = {k: got[k][R_VEL] for k in rig.MOTORS}
+        vest = {k: DiffVelocity(a.vel_alpha) for k in rig.MOTORS}
+        t_samp = {k: time.perf_counter() for k in rig.MOTORS}
+        for k in rig.MOTORS:
+            vest[k].update(got[k][R_POS], 0.0)              # seed: v starts at 0
+            if a.vel == "pi":
+                meas[k] = (meas[k][0], 0.0, meas[k][2], meas[k][3])
         tau = {k: 0.0 for k in rig.MOTORS}
         engaged_at = time.perf_counter()
         t_prev = engaged_at
@@ -300,6 +316,12 @@ def main():
                     misses[k] = 0
                     check(k, r, a.cap)
                     meas[k] = meas_of(r)
+                    vreg[k] = r[R_VEL]
+                    if a.vel == "pi":
+                        # dt between this motor's own successful samples
+                        v = vest[k].update(r[R_POS], now - t_samp[k])
+                        meas[k] = (r[R_POS], v, r[R_TQ], r[R_ENC])
+                    t_samp[k] = now
             tau = law.step(meas, dt)
             if abs(law.err) > GAP_TRIP and not a.dry_run:   # dry run: shafts not coupled
                 raise Trip(f"|gap| {abs(law.err):.3f} rev > {GAP_TRIP} rev")
@@ -325,7 +347,7 @@ def main():
                          0.0 if a.dry_run else tau[1], meas[1][3], law.d[1], law.f[1], law.cog_ff[1],
                          meas[2][0] - law.x0[2], meas[2][1], meas[2][2],
                          0.0 if a.dry_run else tau[2], meas[2][3], law.d[2], law.f[2], law.cog_ff[2],
-                         law.err))
+                         law.err, vreg[1], vreg[2]))
             win_n += 1
             if now >= next_print:
                 hz = win_n / (now - win_t) if now > win_t else 0.0
