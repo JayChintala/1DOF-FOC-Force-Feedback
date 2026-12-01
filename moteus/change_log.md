@@ -11,14 +11,18 @@ and **Open** (what it left unresolved). Commits are given where there is one.
 
 ## Current state (update with every entry)
 
-- **Plan step:** 2 (loop-rate gate) done → next is step 3 (controller config).
+- **Branch:** `moteus` (from `feature/p2p-dob-bilateral` at `7036ace`).
+- **Plan step:** 3 (controller config) done → next is step 4 (plant ID).
 - **Hardware:** 2× mj5208 on moteus c1, IDs 1 and 2, each on its own fdcanusb
   (`moteus1`, `moteus2`). Bare motors, no arm. 24 V supply.
 - **CAN:** 1 Mbit/s, CAN-FD frames without bit-rate switch. No termination
   at the c1 end yet.
-- **Controller config:** factory (dev-kit) config, except `id.id 2` on motor 2.
-  Factory backups in `config/`. Position limits are still ±1 rev.
-- **Control code:** none yet. Loop-rate tools only.
+- **Controller config (both, saved to flash):** factory + `servopos` limits
+  nan, `servo.max_current_A` 5, `servo.max_velocity` 5, `servo.timeout_mode` 0;
+  motor 2 also `id.id 2`. Dumps: `config/idN_factory_*.cfg`, `config/idN_step3_*.cfg`.
+- **Torque command path:** position mode, kp = kd = 0, feedforward torque
+  (current mode has **no watchdog**; see step 3).
+- **Control code:** none yet. Tools only (`tools/`).
 
 ## Plan (approved 2026-11-30)
 
@@ -33,7 +37,7 @@ torque command to each.
 | 0 | Comms: adapters named, IDs set, CAN-FD at boot | done (1 Mbit/s; termination deferred) |
 | 1 | Read-only survey: firmware, config backups, limits | **done** |
 | 2 | Loop-rate gate: ≥ 1 kHz pass, ~500 Hz marginal | **done: 931 Hz raw sockets, 469 Hz moteus library** |
-| 3 | Config: remove ±1 rev limits, torque cap, velocity limit, watchdog behaviour; save; before/after dumps in `config/` | next |
+| 3 | Config: remove ±1 rev limits, torque cap, velocity limit, watchdog behaviour; save; before/after dumps in `config/` | **done** |
 | 4 | Plant ID per motor: G (accel per N·m), Coulomb friction, cogging map | |
 | 5 | Sim: copy of `p2p_sim.py` with the measured plant and Pi-loop delay, to pick starting gains | |
 | 6 | Port the law: `p2p_moteus.py`, line-for-line from the CHANGE 9/10 P2P branch, same safety gates and CLI/CSV | |
@@ -218,3 +222,81 @@ timeouts in any run):
 will command **torque**; whether that is current mode with q = τ/Kt, or position
 mode with kp = kd = 0 and feedforward torque, is decided in step 3/6 (position
 mode needs the limits removed first).
+
+## 2026-11-30: Branch `moteus`
+
+All moteus work continues on branch **`moteus`**, created from
+`feature/p2p-dob-bilateral` at `7036ace` (so the two earlier moteus commits,
+`fd652ea` and `7036ace`, are on both branches). The Pi checkout is on `moteus`.
+
+## 2026-11-30: Step 3, controller config
+
+**What / Why.** Remove the dev-kit position limits (they stopped both spin tests
+and caused fault 39), lower the current and velocity caps to bench-haptics
+values, and make the watchdog leave the motor limp.
+
+**Docs checked first** (mjbots reference: configuration, registers, limits,
+control-modes):
+- `servopos.position_min/max`: NaN disables. Fault 39 = position control
+  started outside them; code 103 = limiting at a bound (not a fault).
+- `servo.max_current_A`: hard cap on phase current (code 99 while limiting).
+- `servo.max_velocity`: soft; torque is cut in the direction that adds speed,
+  reaching 0 at `max_velocity + max_velocity_derate` (code 96).
+- `servo.timeout_mode`: 0 = stopped (driver off), 10 = decelerate and hold,
+  12 = "zero velocity" (not described further), 15 = brake.
+- Watchdog (`servo.default_timeout_s`; per-command `watchdog_timeout`, 0 =
+  use default, NaN = none) is documented for **position-mode** commands only.
+- Per-command `maximum_torque` (reg 0x025) caps torque in position mode;
+  default derived from `servo.max_current_A`.
+- Not documented: a Kt formula, and whether limits/watchdog apply in current
+  mode. Both measured below.
+
+**Torque constant** (50 ms, q = 0.5 A burst, torque register ÷ measured q;
+motors moved ≤ 0.012 rev):
+
+| | Kt |
+|---|---|
+| ID 1 | 0.02650 N·m/A |
+| ID 2 | 0.02693 N·m/A |
+
+**Changes** (both controllers, saved to flash with `tools/conf.py`, every set
+and the write answered "OK"):
+
+| Setting | Factory | New |
+|---|---|---|
+| `servopos.position_min` / `max` | −1 / +1 | nan / nan |
+| `servo.max_current_A` | 20 | 5 (≈ 0.13 N·m) |
+| `servo.max_velocity` | 10 | 5 rev/s (torque → 0 at 7) |
+| `servo.timeout_mode` | 12 | 0 (driver off → limp) |
+| `servo.default_timeout_s` | 0.1 | unchanged |
+
+- Full dumps after the change: `config/id1_step3_2026-11-30.cfg`,
+  `config/id2_step3_2026-11-30.cfg`. `diff` against the factory dumps shows
+  exactly these 5 lines and nothing else.
+- New tool `tools/conf.py`: get / set / write with the read queue flushed
+  before each command and every "OK" checked (the failure mode that lost the
+  first `id.id` write). Refuses to change `id.id`.
+- Restore factory: `moteus_tool --force-transport pythoncan --can-disable-brs
+  --can-chan moteusN -t N --write-config config/idN_factory_2026-11-30.cfg`,
+  then `conf write`.
+
+**Behaviour checks** (zero torque throughout; one command, then 0.3 s silence):
+
+| Command | Start at −4.8 rev (motor 1) | +20 ms | +320 ms |
+|---|---|---|---|
+| position mode, kp = kd = 0, ff 0 | no fault | mode 10 | **mode 11 (timeout, driver off)** |
+| current mode, q = d = 0 | no fault | mode 9 | **mode 9: no watchdog** |
+
+Same result on motor 2.
+
+- **Decision:** the P2P loop commands torque as **position mode with
+  position = NaN, kp_scale = kd_scale = 0, feedforward_torque = τ**, with
+  `maximum_torque` set per command. In current mode a stalled Pi would leave
+  the last current applied indefinitely.
+
+**Open.**
+- Persistence across a power cycle not yet confirmed for the new values
+  (the write answered OK; motor 2's `id.id` did persist).
+- Whether `servo.default_velocity_limit` / `default_accel_limit` affect a
+  NaN-position, kp = kd = 0 command is not documented; check in step 4
+  (torque response should match τ / J with no trajectory shaping).
