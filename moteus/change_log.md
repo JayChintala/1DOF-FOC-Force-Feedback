@@ -671,4 +671,28 @@ saved config (step 3) is 5 A.
 20 A during the run and 5 A after (read back with `tools/conf.py`); 567 Hz,
 no missed replies. `--cap 0.2` without `--max-current` is refused.
 
-**Next:** burst-torque hand runs at ωn 10, Kf 100: cap 0.2, then 0.35, then 0.5.
+**Burst-torque hand runs** (ωn 10, Kf 100, `--max-current 20`; user: "felt good"):
+
+| Run | End | Log |
+|---|---|---|
+| cap 0.2 (`…CAP0.2_I20_…231612`) | **hold trip** (motor 1 > 0.13 N·m for 2 s) | torque readback 0.202 N·m on both: the RAM 20 A limit takes effect |
+| cap 0.5 (`…CAP0.5_I20_…232106`) | **code 106** on motor 1 after 5.5 s | readback 0.502 N·m on both; command ripple ≤ 5.7 mN·m rms (no buzz); gap p95 28 mrev while pushing; 557 Hz, no missed replies |
+
+**Code 106 is not a fault.** Fault-register values ≥ 96 are *limit* flags seen in
+normal control ([registers](https://mjbots.github.io/moteus/protocol/registers/));
+106 = output limited by `servo.fet_junction_fault_temperature` (165 °C, margin
+25 °C, so the FET junction model was ≥ 140 °C). The c1 power stage reached its
+thermal limit after a few seconds near 20 A, as its 5 A continuous rating says.
+`check()` trips on any non-zero code, so the run stopped and called it a fault.
+
+After the run neither controller replied on either bus (adapters up); the user
+then turned the ESC supply off. The saved config (5 A) applies at the next
+power-up; the script's 5 A restore may not have reached them.
+
+**Open (proposed, needs approval):** treat codes 32–52 as faults, 100/101/106 as
+"thermal limit, stop and cool", 99/102 as normal (own cap); log board
+temperature and the code per cycle. With cooling the c1 is rated 14 A
+continuous (≈ 0.37 N·m); raise the hold trip after a timed hold test.
+
+**Next time:** check both controllers answer with no fault and read
+`servo.max_current_A` 5 before running.
