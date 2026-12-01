@@ -12,6 +12,7 @@ Run on the Pi from moteus/, HANDS OFF both shafts until it prints "Engaged":
   python3 p2p_moteus.py --duration 30               # defaults: wn 10, Kf 50, cap 0.05
   python3 p2p_moteus.py --wn 20 --kf 100 --cap 0.1  # stiffer, lighter
   python3 p2p_moteus.py --guide free                # timed cues for A/B runs
+  python3 p2p_moteus.py --max-current 20 --cap 0.5  # burst torque up to the c1 limit
 
 Knobs (sim, change_log step 5: unstable above Kv = 2*zeta*2*pi*wn ~ 500 /s at
 931 Hz; the sim has no structural modes, so treat that as optimistic):
@@ -21,13 +22,18 @@ Knobs (sim, change_log step 5: unstable above Kv = 2*zeta*2*pi*wn ~ 500 /s at
   --dob-g  observer cutoff, rad/s (20..500)         default 80
   --fric   % of Coulomb friction subtracted (0..150) default 0
   --cog    % of the cogging map compensated (0..150) default 100
-  --cap    torque clamp, N*m (<= 0.12)              default 0.05
+  --cap    torque clamp, N*m                        default 0.05
+           (<= 0.95 * Kt * max current: 0.126 at the saved 5 A, 0.50 at 20 A)
+  --max-current  A, set in RAM on both controllers for this run only
+           (5..20; the c1's peak is 20 A, continuous 5 A without a heatsink).
+           Restored to the saved 5 A at exit; a power cycle restores it too.
 
 Safety (any one stops both motors; exit sends stop to both):
   * every command carries a moteus watchdog (--watchdog, 20 ms): if this
     process stalls, the controllers turn their drivers off (config
     servo.timeout_mode 0) by themselves
-  * trips: oscillation (command reverses at > half the cap 6x in 0.25 s);
+  * trips: oscillation (command reverses at > min(cap/2, 50 mN*m) 6x in 0.25 s);
+    hold (|command| > 0.13 N*m, the c1's continuous rating, for > 2 s);
     no reply from a motor 3 cycles running; controller fault or mode
     not "position"; |velocity| > 4 rev/s; |gap| > 0.25 rev; measured torque
     beyond the cap; controller temperature > 60 C; supply outside 20-28 V
@@ -71,6 +77,15 @@ PRINT_PERIOD = 0.2      # s
 # (change_log, step 7).
 OSC_FLIPS = 6
 OSC_WINDOW = 0.25       # s
+OSC_LEVEL_MAX = 0.05    # N*m: the level is min(cap/2, this), so a high cap still
+                        # catches a 50 mN*m oscillation (was cap/2 until step 8)
+# Burst torque (--max-current above the saved 5 A): the c1 is rated 20 A peak,
+# 5 A continuous without a heatsink. Long holds above the continuous torque
+# would heat it, so they trip.
+BOARD_MAX_CURRENT_A = 20.0
+HOLD_TORQUE = 0.13      # N*m ~ 5 A * Kt
+HOLD_TIME = 2.0         # s
+CAP_MAX = 0.5           # N*m, absolute
 
 # Roles, as on the STM rig: motor 2 is the handle you hold (STM "B"), motor 1
 # is the "robot side" that touches things (STM "A"; no arm on it yet).
@@ -111,6 +126,42 @@ class Trip(Exception):
     pass
 
 
+def cap_limit(max_current):
+    """Largest --cap the current limit can deliver on both motors (5 % margin)."""
+    amps = max_current or rig.CONFIG_MAX_CURRENT_A
+    return min(CAP_MAX, 0.95 * amps * min(rig.KT.values()))
+
+
+def set_max_current(amps):
+    """servo.max_current_A on both controllers, RAM only (no conf write), each
+    set read back. Uses tools/conf.py (diagnostic stream, replies checked)."""
+    import asyncio
+    sys.path.insert(0, str(rig.HERE / "tools"))
+    from conf import Conf
+
+    async def run():
+        for k in rig.MOTORS:
+            conf = Conf(k)
+            try:
+                await conf.cmd("tel stop")
+                await conf.set("servo.max_current_A", f"{amps:g}")
+                got = float(await conf.get("servo.max_current_A"))
+                if abs(got - amps) > 1e-3:
+                    raise Trip(f"motor {k}: servo.max_current_A reads {got:g}, wanted {amps:g}")
+                print(f"  motor {k}: servo.max_current_A = {got:g} A (RAM only)")
+            finally:
+                close_conf(conf)
+    asyncio.run(run())
+
+
+def close_conf(conf):
+    """Release the python-can socket the moteus library opened."""
+    tr = getattr(conf.c, "transport", None) or getattr(conf.c, "_transport", None)
+    can = getattr(tr, "_can", None)
+    if can is not None:
+        can.shutdown()
+
+
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -121,6 +172,8 @@ def parse_args():
     p.add_argument("--fric", type=float, default=0.0)
     p.add_argument("--cog", type=float, default=100.0)
     p.add_argument("--cap", type=float, default=0.05)
+    p.add_argument("--max-current", type=float, default=None,
+                   help="A, RAM-only servo.max_current_A for this run (5..20)")
     p.add_argument("--watchdog", type=float, default=0.02, help="s, per command")
     p.add_argument("--duration", type=float, default=0.0, help="s after engage; 0 = until Ctrl+C")
     p.add_argument("--guide", choices=sorted(GUIDES))
@@ -138,7 +191,12 @@ def parse_args():
     checks = [(1 <= a.wn <= 40, "--wn 1..40"), (0.2 <= a.zeta <= 3, "--zeta 0.2..3"),
               (0 <= a.kf <= 300, "--kf 0..300"), (20 <= a.dob_g <= 500, "--dob-g 20..500"),
               (0 <= a.fric <= 150, "--fric 0..150"), (0 <= a.cog <= 150, "--cog 0..150"),
-              (0 < a.cap <= 0.12, "--cap (0, 0.12]"), (0.005 <= a.watchdog <= 0.1, "--watchdog 0.005..0.1"),
+              (a.max_current is None or rig.CONFIG_MAX_CURRENT_A <= a.max_current <= BOARD_MAX_CURRENT_A,
+               f"--max-current {rig.CONFIG_MAX_CURRENT_A:g}..{BOARD_MAX_CURRENT_A:g}"),
+              (0 < a.cap <= cap_limit(a.max_current),
+               f"--cap (0, {cap_limit(a.max_current):.3f}] at {a.max_current or rig.CONFIG_MAX_CURRENT_A:g} A "
+               f"(raise --max-current for more, up to {BOARD_MAX_CURRENT_A:g} A)"),
+              (0.005 <= a.watchdog <= 0.1, "--watchdog 0.005..0.1"),
               (0 < a.vel_alpha <= 1, "--vel-alpha (0, 1]")]
     for ok, msg in checks:
         if not ok:
@@ -221,7 +279,7 @@ def main():
     rig.LOGS.mkdir(exist_ok=True)
     stamp = time.strftime("%Y%m%d_%H%M%S")
     name = (f"p2p_WN{a.wn:g}_Z{a.zeta:g}_KF{a.kf:g}_G{a.dob_g:g}_FR{a.fric:g}_C{a.cog:g}"
-            f"_CAP{a.cap:g}{'_' + a.guide.upper() if a.guide else ''}"
+            f"_CAP{a.cap:g}{'_I%g' % a.max_current if a.max_current else ''}{'_' + a.guide.upper() if a.guide else ''}"
             f"{'_' + a.surface if a.surface else ''}{'_VREG' if a.vel == 'reg' else ''}"
             f"{'_DRY' if a.dry_run else ''}_{stamp}")
     print(f"P2P moteus: wn {a.wn:g} Hz, zeta {a.zeta:g}, Kf {a.kf:g} %, DOB g {a.dob_g:g} rad/s, "
@@ -239,8 +297,14 @@ def main():
     engaged_at = None
     t_wall = time.time()
     status = "aborted before engage"
+    raised = False
     try:
         preflight(buses)
+        if a.max_current is not None and a.max_current != rig.CONFIG_MAX_CURRENT_A:
+            raised = True               # restore at exit even if setting fails halfway
+            set_max_current(a.max_current)
+            for b in buses.values():    # diagnostic-stream replies also land in
+                b.drain()               # the raw sockets; drop them
 
         # ---- wait until both shafts are still (commanding 0 torque) ----
         # GC is collected and disabled BEFORE commanding starts: a collection
@@ -290,6 +354,8 @@ def main():
         tau = {k: 0.0 for k in rig.MOTORS}
         engaged_at = time.perf_counter()
         t_prev = engaged_at
+        osc_level = min(0.5 * a.cap, OSC_LEVEL_MAX)
+        hold_since = {k: None for k in rig.MOTORS}
         big_sign = {k: 0 for k in rig.MOTORS}
         flips = {k: [] for k in rig.MOTORS}
         guide = GUIDES.get(a.guide)
@@ -326,7 +392,15 @@ def main():
             if abs(law.err) > GAP_TRIP and not a.dry_run:   # dry run: shafts not coupled
                 raise Trip(f"|gap| {abs(law.err):.3f} rev > {GAP_TRIP} rev")
             for k in rig.MOTORS:
-                if abs(tau[k]) > 0.5 * a.cap:
+                if abs(tau[k]) > HOLD_TORQUE and not a.dry_run:
+                    if hold_since[k] is None:
+                        hold_since[k] = now
+                    elif now - hold_since[k] > HOLD_TIME:
+                        raise Trip(f"motor {k}: |command| > {HOLD_TORQUE:g} N*m for > {HOLD_TIME:g} s "
+                                   "(c1 continuous rating; let it cool, hold for shorter)")
+                else:
+                    hold_since[k] = None
+                if abs(tau[k]) > osc_level:
                     s = 1 if tau[k] > 0 else -1
                     if s != big_sign[k]:
                         big_sign[k] = s
@@ -334,7 +408,7 @@ def main():
                         while flips[k] and now - flips[k][0] > OSC_WINDOW:
                             flips[k].pop(0)
                         if len(flips[k]) >= OSC_FLIPS and not a.dry_run:
-                            raise Trip(f"motor {k}: oscillation (command reversed at > half the cap "
+                            raise Trip(f"motor {k}: oscillation (command reversed at > {1e3 * osc_level:g} mN*m "
                                        f"{len(flips[k])}x in {OSC_WINDOW:g} s). Lower --wn or --kf")
             dts.append(dt)
             if guide:
@@ -371,6 +445,12 @@ def main():
         gc.enable()
         for b in buses.values():
             b.close()
+        if raised:
+            try:
+                set_max_current(rig.CONFIG_MAX_CURRENT_A)
+            except Exception as e:      # noqa: BLE001 -- must not hide the run's result
+                print(f"[WARN] could not restore servo.max_current_A to {rig.CONFIG_MAX_CURRENT_A:g} A: {e}. "
+                      "Power-cycle the ESCs (the saved config has 5 A).")
 
     summary = summarize(rows, dts, miss_total, a)
     out = dict(law="p2p_moteus", started=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t_wall)),
