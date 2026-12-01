@@ -12,10 +12,14 @@ and **Open** (what it left unresolved). Commits are given where there is one.
 ## Current state (update with every entry)
 
 - **Branch:** `moteus` (from `feature/p2p-dob-bilateral` at `7036ace`).
-- **Plan step:** 6 (code) written, not yet run on the motors → next is step 7
-  (hands-off: `--dry-run` first, then low-cap engage).
-- **Starting gains (sim):** g 80, ωn 10 → 20 Hz, ζ 1, Kf 50 → 100 %, cap 0.05 → 0.1 N·m.
-  Sim stability limit at 931 Hz: Kv = 2ζωn ≈ 500 /s (ωn 40 ok, 60 not).
+- **Plan step:** 7 (hands-off) done → next is step 8 (user hand tests).
+- **Operating point for hand tests:** `p2p_moteus.py --wn 20 --kf 100 --cap 0.1`
+  (g 80, ζ 1, cogging 100 %, friction 0, **Pi-side velocity**). Hands-off: max
+  |cmd| 12 mN·m, gap p95 0.2 mrev, no tone above 0.7 mN·m.
+- **Loop:** 573–581 Hz (44-byte command at 1 Mbit/s; bus-limited, law 49 µs).
+- **Known sensing lags (step 7):** moteus velocity register 34° behind position
+  at 26.8 Hz (do not use it in the law); torque reading ~2 ms behind command.
+  Sim (`p2p_sim.py`) is calibrated to these and predicts the limit at ωn ≈ 30–40.
 - **Plant (vs measured torque):** G₁ ≈ 2500, G₂ ≈ 2770 rev/s² per N·m
   (J 6.3e-5 / 5.75e-5 kg·m²); Coulomb ≈ 5 mN·m (fast trials), 10.0 / 4.4 mN·m
   at 0.125 rev/s; cogging ≈ 7.4 / 7.9 mN·m rms, 42–45 pk-pk, repeatable
@@ -30,7 +34,7 @@ and **Open** (what it left unresolved). Commits are given where there is one.
 - **Torque command path:** position mode, kp = kd = 0, feedforward torque
   (current mode has **no watchdog**; see step 3).
 - **Control code:** `p2p_moteus.py` + `p2p_law.py` + `moteus_raw.py` + `rig.py`
-  (step 6). Not yet run with torque.
+  (step 6, fixes in step 7). Runs hands-off; not yet hand-tested.
 
 ## Plan (approved 2026-11-30)
 
@@ -48,8 +52,8 @@ torque command to each.
 | 3 | Config: remove ±1 rev limits, torque cap, velocity limit, watchdog behaviour; save; before/after dumps in `config/` | **done** |
 | 4 | Plant ID per motor: G (accel per N·m), Coulomb friction, cogging map | **done** |
 | 5 | Sim: copy of `p2p_sim.py` with the measured plant and Pi-loop delay, to pick starting gains | **done** |
-| 6 | Port the law: `p2p_moteus.py`, line-for-line from the CHANGE 9/10 P2P branch, same safety gates and CLI/CSV | **written** (CSV in physical units, not the STM layout: see entry) |
-| 7 | Hands-off engage at a low torque cap: buzz, gap at rest, drift | |
+| 6 | Port the law: `p2p_moteus.py`, from the CHANGE 9/10 P2P branch, same safety gates; CSV in physical units (see entry) | **done** |
+| 7 | Hands-off engage at a low torque cap: buzz, gap at rest, drift | **done** (found + fixed velocity-lag oscillation) |
 | 8 | Hand tests (user): free, taps/holds, rigid vs soft, A/B scorecard vs STM P2P | |
 | 9 | Log results here and in `../Peer_to_Peer/testing.md`; commit | |
 
@@ -535,3 +539,96 @@ the "robot side" (STM "A"). Same guide names (`ab`, `free`, `taps`, `contact`).
 
 **Not yet run with torque.** Next (step 7): `--dry-run` hands off, then a
 low-cap engage.
+
+## 2026-11-30: Step 7, hands-off runs (and the velocity-lag oscillation)
+
+All runs hands off, both shafts free, `taskset -c 2,3`. Logs in `logs/` on the
+Pi (names encode the settings).
+
+**1. Dry run** (`--dry-run --duration 20`, 0 torque): 11469 cycles at
+**573 Hz** (dt p50 1.73, p99 2.06 ms), no missed replies.
+- **One 17.7 ms cycle, the first:** `gc.collect()` ran between the last
+  engage-wait command and the first loop command, too close to the 20 ms
+  watchdog. **Fix:** collect and disable GC before commanding starts.
+- **Loop rate below the 931 Hz of step 2:** the P2P command is 44 bytes (48 on
+  the wire) vs 20 in the speed test. Bus-only cycle with this frame: 599 Hz,
+  1.64 ms; `law.step` 49 µs; `set_tau` 3 µs. → bus-limited at 1 Mbit/s.
+  Sim at 573 Hz (old model) still showed margin to ωn 30.
+- **Motor 1 showed +7.5 mN·m "external force" at rest:** at its rest angle the
+  cogging map says ~7.5 mN·m, held by static friction with no motor torque, so
+  the observer reads it as a push. Once engaged the controller supplies that
+  torque itself (motor 1 holds ~+7.7 mN·m) and the estimate settles to ~0.
+
+**2. First live engage failed to engage:** "shafts never still". The
+stillness test was |v| < 0.02 rev/s on every sample, but velocity noise is
+13 mrev/s rms, so the test almost never passed for 0.5 s. **Fix:** still =
+neither shaft moves > 2 mrev within 0.5 s (position-based).
+
+**3. ωn 10, Kf 50, cap 0.05, 15 s:** clean. 573 Hz, dt max 2.2 ms, gap p50 0.05
+/ p95 0.15 / max 0.55 mrev, max |cmd| 10 mN·m; largest tone in the command
+0.06 mN·m.
+
+**4. ωn 20, Kf 100, cap 0.1, 15 s: UNSTABLE.** Differential-mode oscillation
+at **26.8 Hz**, command at the ±0.1 N·m cap 70 % of the time, gap ±30 mrev
+(p95 27 mrev). **No trip fired** (gap < 0.25 rev, torque within the cap).
+- **Fix 1 (safety):** oscillation trip: the command reverses between values
+  > half the cap ≥ 6 times within 0.25 s (≥ 12 Hz at large amplitude; a hand
+  can't do that).
+- Separating the two changes (10 s each, register velocity):
+  ωn 20 / Kf 50 → sustained 31.8 Hz tone of ±3.7 mN·m (on the edge);
+  ωn 10 / Kf 100 → clean (0.19 mN·m). → ωn is what limits.
+
+**5. Diagnosis, from the 26.8 Hz oscillation itself** (least-squares sine fit
+of each logged signal at that frequency):
+
+| Measured at 26.8 Hz | Phase |
+|---|---|
+| shaft position vs command, beyond an ideal inertia (incl. 1 logged cycle) | 32–34° |
+| torque **reading** vs command (incl. 1 cycle ≈ 17°) | 36° → ~20° (≈ 2 ms) of its own |
+| **velocity register vs position** (ideal: +90° lead) | **+56°: 34° of lag (≈ 3.5 ms)**, amplitude 0.84 |
+| position register vs raw encoder angle (0x050) | 0.4° (no lag) |
+
+- The motor responds faster than the readings say: **the velocity register
+  and the torque reading are heavily filtered inside moteus**; the position
+  register is not.
+- The step-5 sim had clean readings, which is why it called ωn 20 stable.
+  Adding the measured lags (velocity: 200 Hz + 2.7 ms delay; torque reading:
+  2.0 ms delay) at 573 Hz **reproduces the bench**: ωn 10 clean, ωn 20 unstable
+  (40–48 % at the cap in the sweep and wall scenarios). Tried first and ruled
+  out: position also through the PLL (no effect), a slower current loop
+  (80–1000 Hz, no effect).
+- Candidate fixes in the calibrated sim (ωn 20 / 30, Kf 100):
+  **F1** observer uses the sent (clamped) command instead of the torque
+  reading → **worse** (unstable at both). **F2** velocity from position
+  differences on the Pi → **stable at both** (ωn 30: gap 0.7 mrev steady).
+  F1 + F2 no better than F2. → F2 adopted, F1 not.
+
+**Changes** (commit `348aa28`):
+- `p2p_law.DiffVelocity`: velocity = first difference of the position register
+  over the time between that motor's successful samples (optional EMA,
+  `--vel-alpha`, default 1 = none).
+- `p2p_moteus.py`: `--vel pi` (default) / `reg`; CSV gains `vreg1`, `vreg2`
+  (the register, logged for comparison); `vN` is the velocity the law used.
+  Log names get `_VREG` when the register is used.
+- `p2p_sim.py`: default timing = the measured rig (573 Hz, sensing lags,
+  `vel="pi"`); the table now shows register vs Pi velocity. Calibrated
+  predictions (Kf 100): ωn 20 and 30 stable, **ωn 40 unstable**.
+
+**6. Pi-side velocity, hands off, cap 0.1, 10 s each:**
+
+| | max \|cmd\| | largest tone in cmd | gap p95 / max | loop |
+|---|---|---|---|---|
+| ωn 10, Kf 100 | 7.2 mN·m | 0.31 mN·m @ 25 Hz | 0.18 / 0.55 mrev | 575 Hz |
+| ωn 20, Kf 50 | 12.5 | 0.79 @ 41 Hz | 0.23 / 0.47 | 581 Hz |
+| **ωn 20, Kf 100** | **12.3** (was 100) | **0.70 @ 42 Hz** (was 64 @ 27) | **0.20 / 0.44** (was 27 / 34) | 581 Hz |
+
+No trips, no missed replies. Command noise ~2 mN·m std: velocity quantization
+(1/16384 rev per 1.74 ms) times Kv. Harmless at these levels.
+
+**Open.**
+- No hand on the shafts yet: the hand adds damping (usually stabilizing) but
+  also the real force path. Step 8.
+- More loop rate would add margin: BRS at 5 Mbit/s after termination, or a
+  more compact command (int8 for position/velocity/kp/kd; watchdog from config).
+- The torque reading's 2 ms lag still feeds the observers; F1 (use the command)
+  was worse in the sim, so it stays.
