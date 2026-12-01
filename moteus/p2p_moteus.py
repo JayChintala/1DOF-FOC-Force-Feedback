@@ -226,6 +226,11 @@ def main():
         preflight(buses)
 
         # ---- wait until both shafts are still (commanding 0 torque) ----
+        # GC is collected and disabled BEFORE commanding starts: a collection
+        # between commands took ~17 ms (dry run 2026-11-30), close to the
+        # 20 ms moteus watchdog.
+        gc.collect()
+        gc.disable()
         print("HANDS OFF both shafts -- engaging once both are still...")
         zero = {k: cmds[k].set_tau(0.0) for k in rig.MOTORS}
         still_since = None
@@ -251,15 +256,13 @@ def main():
                 raise Trip("shafts never still for 0.5 s (hands off? something touching?)")
 
         # ---- engaged ----
+        print(f"Engaged. Ctrl+C to stop.{' Run ends after %g s.' % a.duration if a.duration else ''}\n"
+              "One hand per shaft: move one and the other follows; hold one and push the other.\n")
         law.reset()
         meas = {k: meas_of(got[k]) for k in rig.MOTORS}
         tau = {k: 0.0 for k in rig.MOTORS}
         engaged_at = time.perf_counter()
         t_prev = engaged_at
-        print(f"Engaged. Ctrl+C to stop.{' Run ends after %g s.' % a.duration if a.duration else ''}\n"
-              "One hand per shaft: move one and the other follows; hold one and push the other.\n")
-        gc.collect()
-        gc.disable()
         guide = GUIDES.get(a.guide)
         phase, phase_name = None, ""
         next_print = engaged_at
