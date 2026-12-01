@@ -102,3 +102,6 @@ PropHand Code/
 
 # flash_and_verify.ps1 run logs
 ESC_based/STM32/flash_logs/
+
+# moteus rig: raw run logs stay on the Pi (key results are summarized in moteus/change_log.md)
+moteus/logs/

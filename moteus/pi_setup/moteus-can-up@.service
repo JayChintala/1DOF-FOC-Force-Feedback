@@ -1,0 +1,27 @@
+# Bring up a moteus fdcanusb link (%i = moteus1 / moteus2) as CAN-FD:
+# 1 Mbps nominal, 5 Mbps data -- the moteus defaults.
+#
+# The 5 Mbps data rate is only used by frames sent WITH bit-rate switch (BRS).
+# This rig runs everything at 1 Mbps by sending without BRS (moteus Python:
+# disable_brs=True; moteus_tool: --can-disable-brs). dbitrate stays at 5M so
+# the link still matches the moteus default if BRS is turned on later.
+#
+# Names come from /etc/systemd/network/10-moteusN.link (matched by adapter serial).
+# WantedBy the netdev device unit, so this also runs on USB hot-plug, not just at boot.
+# No restart-ms: gs_usb rejects it ("Device doesn't support restart from Bus Off").
+[Unit]
+Description=Bring up %i (moteus CAN-FD, 1M/5M)
+After=sys-subsystem-net-devices-%i.device
+BindsTo=sys-subsystem-net-devices-%i.device
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/ip link set %i type can bitrate 1000000 dbitrate 5000000 fd on
+ExecStart=/usr/sbin/ip link set %i txqueuelen 1000
+ExecStart=/usr/sbin/ip link set %i up
+ExecStartPost=-/usr/local/bin/moteus-can-check %i
+ExecStop=/usr/sbin/ip link set %i down
+
+[Install]
+WantedBy=sys-subsystem-net-devices-%i.device

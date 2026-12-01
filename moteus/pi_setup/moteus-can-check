@@ -1,0 +1,25 @@
+#!/bin/sh
+# Usage: moteus-can-check <iface>   (iface = moteusN; N = expected moteus CAN ID)
+# Sends one read-only broadcast query (mode register) and reports which ID answered.
+# Never fails the unit: a missing or unpowered ESC is normal at boot.
+#
+# The query is CAN-FD WITHOUT bit-rate switch ("##0."): the whole frame runs at
+# 1 Mbit/s. moteus answers in the same format. The 5 Mbit/s data phase is not
+# used on this rig (the c1 has no termination; see moteus/change_log.md).
+IF="$1"; N="${IF#moteus}"
+OUT=$(mktemp)
+timeout 1 candump -L "$IF" > "$OUT" 2>/dev/null &
+sleep 0.2
+cansend "$IF" 0000807F##0.11005050 2>/dev/null
+sleep 0.9
+# Replies use 11-bit IDs 0xS00 (S = source moteus ID): "(ts) iface S00##..."
+SRC=$(awk '{split($3,a,"#"); if (length(a[1])==3) {print substr(a[1],1,1); exit}}' "$OUT")
+rm -f "$OUT"
+if [ -z "$SRC" ]; then
+  echo "$IF: no moteus reply (ESC unpowered or CAN lead unplugged?)"
+elif [ "$((0x$SRC))" = "$N" ]; then
+  echo "$IF: OK, moteus ID $N answered"
+else
+  echo "$IF: WARNING expected moteus ID $N but ID $((0x$SRC)) answered -- adapters swapped between ESCs?"
+fi
+exit 0

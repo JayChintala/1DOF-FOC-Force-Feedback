@@ -1,0 +1,7 @@
+# fdcanusb adapter serial CA2C6A7F -- wired to the moteus controller with CAN ID 2.
+# Keep this adapter on that ESC; moteus-can-up@ warns at bring-up if the ID does not match.
+[Match]
+Property=ID_SERIAL_SHORT=CA2C6A7F
+
+[Link]
+Name=moteus2
