@@ -12,10 +12,13 @@ and **Open** (what it left unresolved). Commits are given where there is one.
 ## Current state (update with every entry)
 
 - **Branch:** `moteus` (from `feature/p2p-dob-bilateral` at `7036ace`).
-- **Plan step:** 7 (hands-off) done → next is step 8 (user hand tests).
-- **Operating point for hand tests:** `p2p_moteus.py --wn 20 --kf 100 --cap 0.1`
-  (g 80, ζ 1, cogging 100 %, friction 0, **Pi-side velocity**). Hands-off: max
-  |cmd| 12 mN·m, gap p95 0.2 mrev, no tone above 0.7 mN·m.
+- **Plan step:** 8 (user hand tests) in progress.
+- **Operating point for hand tests:** `p2p_moteus.py --wn 10 --kf 100`
+  (g 80, ζ 1, cogging 100 %, friction 0, **Pi-side velocity**). Smooth by hand.
+  ωn 20 is stable hands-off but **buzzes with hands on** (18–60 Hz, 10–20 mN·m
+  rms; step 8 entry).
+- **Torque:** cap 0.1 N·m at the saved 5 A. Burst runs: `--max-current 20 --cap ≤ 0.5`
+  (RAM only, restored at exit), hold trip above 0.13 N·m for 2 s.
 - **Loop:** 573–581 Hz (44-byte command at 1 Mbit/s; bus-limited, law 49 µs).
 - **Known sensing lags (step 7):** moteus velocity register 34° behind position
   at 26.8 Hz (do not use it in the law); torque reading ~2 ms behind command.
@@ -34,7 +37,7 @@ and **Open** (what it left unresolved). Commits are given where there is one.
 - **Torque command path:** position mode, kp = kd = 0, feedforward torque
   (current mode has **no watchdog**; see step 3).
 - **Control code:** `p2p_moteus.py` + `p2p_law.py` + `moteus_raw.py` + `rig.py`
-  (step 6, fixes in step 7). Runs hands-off; not yet hand-tested.
+  (step 6, fixes in steps 7–8).
 
 ## Plan (approved 2026-11-30)
 
@@ -632,3 +635,40 @@ No trips, no missed replies. Command noise ~2 mN·m std: velocity quantization
   more compact command (int8 for position/velocity/kp/kd; watchdog from config).
 - The torque reading's 2 ms lag still feeds the observers; F1 (use the command)
   was worse in the sim, so it stays.
+
+---
+
+## 2026-11-30: Step 8, first hand tests and burst-torque option
+
+**First hand runs** (user, cap 0.1 N·m, Pi velocity, Kf 100):
+
+| Run (`logs/`) | Felt | Log |
+|---|---|---|
+| ωn 10, 30 s (`…WN10…_230629`) | smooth | ran to the end; command ripple > 3 mN·m rms (above a 25-sample moving average) only in fast moves (1–2.5 rev/s), 18–26 Hz |
+| ωn 20 (`…WN20…_230718`) | — | **oscillation trip** after 5.3 s: 18–22 Hz ripple, 4 mN·m rms from engage, growing to 9 mN·m at 40–50 Hz |
+| ωn 20, 60 s (`…WN20…_230733`) | "a bit of vibration" | 87 of 100 half-second windows above 3 mN·m rms; 10–20 mN·m rms at 30–60 Hz while moving; ended at 50.7 s on the **gap trip** (0.251 rev) when a push beat the cap (saturated 20 % of cycles) |
+
+Hands-off, ωn 20 was clean (step 7): the hand adds stiffness and damping, and
+that eats the margin. So **ωn 10 is the hand-test point**; ωn 20 needs more
+loop rate or less sensing lag first.
+
+**Maximum torque.** The moteus c1 is rated 20 A peak, 5 A continuous without a
+heatsink ([hardware reference](https://mjbots.github.io/moteus/reference/hardware)).
+With Kt 0.0265 N·m/A that is ≈ 0.53 N·m peak and ≈ 0.13 N·m continuous. The
+saved config (step 3) is 5 A.
+
+**Code (`p2p_moteus.py`):**
+- `--max-current A` (5..20): sets `servo.max_current_A` on both controllers in
+  RAM only (`tools/conf.py`, each set read back) after preflight, drains the
+  raw sockets, and restores 5 A at exit (and a power cycle restores the saved 5 A).
+- `--cap` limit is now `min(0.5, 0.95 · A · min Kt)`: 0.126 N·m at 5 A, 0.50 at 20 A.
+- Hold trip: |command| > 0.13 N·m for > 2 s on either motor.
+- Oscillation level is now min(cap/2, 50 mN·m), not cap/2, so a high cap still
+  catches a 50 mN·m oscillation. Same as before at cap 0.1.
+- Log name gets `_I<amps>`.
+
+**Check (hands-off dry run, `--max-current 20 --cap 0.5`, 3 s):** both read
+20 A during the run and 5 A after (read back with `tools/conf.py`); 567 Hz,
+no missed replies. `--cap 0.2` without `--max-current` is refused.
+
+**Next:** burst-torque hand runs at ωn 10, Kf 100: cap 0.2, then 0.35, then 0.5.
