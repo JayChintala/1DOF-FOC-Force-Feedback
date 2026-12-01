@@ -27,7 +27,8 @@ Safety (any one stops both motors; exit sends stop to both):
   * every command carries a moteus watchdog (--watchdog, 20 ms): if this
     process stalls, the controllers turn their drivers off (config
     servo.timeout_mode 0) by themselves
-  * trips: no reply from a motor 3 cycles running; controller fault or mode
+  * trips: oscillation (command reverses at > half the cap 6x in 0.25 s);
+    no reply from a motor 3 cycles running; controller fault or mode
     not "position"; |velocity| > 4 rev/s; |gap| > 0.25 rev; measured torque
     beyond the cap; controller temperature > 60 C; supply outside 20-28 V
   * engage only after neither shaft moves > 2 mrev for 0.5 s; observers start at rest
@@ -63,6 +64,13 @@ STILL_POS = 0.002       # rev: max movement within the still window
 STILL_TIME = 0.5        # s
 ENGAGE_TIMEOUT = 15.0   # s
 PRINT_PERIOD = 0.2      # s
+# Oscillation trip: the command swings between large values (|cmd| > half the
+# cap, alternating sign) >= OSC_FLIPS times within OSC_WINDOW, i.e. >= 12 Hz at
+# large amplitude, which no hand does. Added after a 26.8 Hz differential-mode
+# oscillation at wn 20 / Kf 100 ran 15 s at the cap without any trip
+# (change_log, step 7).
+OSC_FLIPS = 6
+OSC_WINDOW = 0.25       # s
 
 # Roles, as on the STM rig: motor 2 is the handle you hold (STM "B"), motor 1
 # is the "robot side" that touches things (STM "A"; no arm on it yet).
@@ -266,6 +274,8 @@ def main():
         tau = {k: 0.0 for k in rig.MOTORS}
         engaged_at = time.perf_counter()
         t_prev = engaged_at
+        big_sign = {k: 0 for k in rig.MOTORS}
+        flips = {k: [] for k in rig.MOTORS}
         guide = GUIDES.get(a.guide)
         phase, phase_name = None, ""
         next_print = engaged_at
@@ -293,6 +303,17 @@ def main():
             tau = law.step(meas, dt)
             if abs(law.err) > GAP_TRIP and not a.dry_run:   # dry run: shafts not coupled
                 raise Trip(f"|gap| {abs(law.err):.3f} rev > {GAP_TRIP} rev")
+            for k in rig.MOTORS:
+                if abs(tau[k]) > 0.5 * a.cap:
+                    s = 1 if tau[k] > 0 else -1
+                    if s != big_sign[k]:
+                        big_sign[k] = s
+                        flips[k].append(now)
+                        while flips[k] and now - flips[k][0] > OSC_WINDOW:
+                            flips[k].pop(0)
+                        if len(flips[k]) >= OSC_FLIPS and not a.dry_run:
+                            raise Trip(f"motor {k}: oscillation (command reversed at > half the cap "
+                                       f"{len(flips[k])}x in {OSC_WINDOW:g} s). Lower --wn or --kf")
             dts.append(dt)
             if guide:
                 cur = next((g for g in guide if g[0] <= el < g[1]), guide[-1])
