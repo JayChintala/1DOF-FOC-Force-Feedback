@@ -745,5 +745,17 @@ a 26–27 Hz peak appears in common mode, a sign of shrinking margin. The
 differential ripple (~1.3–1.7 mN·m, 180–290 Hz) does not depend on Kf: it is
 the position-difference velocity's quantization noise times Kv.
 
-**Next:** hand tests: Kf sweep by feel (150, 200 at g 80), then `--guide free`,
-`--guide ab` and holds at the chosen point, analysed with `tools/analyze.py`.
+**Hand Kf sweep** (ωn 10, g 80, cap 0.1, user; ripple per 0.5 s window, rms above
+a 25-sample mean):
+
+| Run | Felt | Log |
+|---|---|---|
+| Kf 150 (`…KF150_G80…_205956`, 30 s) | fine | complete. 1–4 mN·m in slow moves and holds (holds at the 0.1 cap: ≤ 2 mN·m); 6–10 mN·m at 10–30 Hz in fast moves (1.4–2.9 rev/s), on both motors equally |
+| Kf 200 (`…KF200_G80…_210038`) | **buzz, motor 2** (user stopped at 8.8 s) | from engage: motor 2 6–7 mN·m at **14–16 Hz** vs motor 1 ~4 mN·m; mostly common mode (4–5 mN·m vs diff 3); up to 11 mN·m when moving |
+
+Hands-off, Kf 200 had a 26 Hz common-mode peak at 1.9 mN·m. With a hand on
+motor 2 the peak moves to 14–16 Hz and grows: the hand's mass lowers the
+frequency of the common-mode (force) loop and takes away its margin, so
+the buzz shows up on the held shaft first. **Kf 150 is the hand-test point** (ωn 10, g 80).
+
+**Next:** `--guide free` and `--guide ab` at Kf 150, then `--fric 100`.
