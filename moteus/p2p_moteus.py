@@ -37,7 +37,7 @@ Safety (any one stops both motors; exit sends stop to both):
   * trips: oscillation (command reverses at > min(cap/2, 50 mN*m) 6x in 0.25 s);
     hold (|command| > 0.13 N*m, the c1's continuous rating, for > 2 s);
     no reply from a motor 3 cycles running; controller fault or mode
-    not "position"; |velocity| > 4 rev/s; |gap| > 0.25 rev; measured torque
+    not "position"; |velocity| > 8 rev/s; |gap| > 0.25 rev; measured torque
     beyond the cap; controller temperature > 60 C; supply outside 20-28 V
   * engage only after neither shaft moves > 2 mrev for 0.5 s; observers start at rest
 
@@ -62,7 +62,7 @@ from p2p_law import CoggingMap, DiffVelocity, Gains, P2PLaw
 R_MODE, R_POS, R_VEL, R_TQ, R_VOLT, R_TEMP, R_FAULT, R_ENC = (
     0x000, 0x001, 0x002, 0x003, 0x00d, 0x00e, 0x00f, 0x050)
 
-VEL_TRIP = 4.0          # rev/s (config cap 5)
+VEL_TRIP = 8.0          # rev/s (saved config cap 10; was 4 / 5 until 2026-12-01)
 GAP_TRIP = 0.25         # rev
 TEMP_TRIP = 60.0        # C
 VOLT_RANGE = (20.0, 28.0)

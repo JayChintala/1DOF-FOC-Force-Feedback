@@ -32,7 +32,7 @@ COGGING_MAP = DATA / "cogging_map_2026-11-30.json"
 
 # Config saved on both controllers (step 3); the code checks against these
 CONFIG_MAX_CURRENT_A = 5.0
-CONFIG_MAX_VELOCITY = 5.0             # rev/s
+CONFIG_MAX_VELOCITY = 10.0            # rev/s (5 until 2026-12-01)
 
 # Noise at rest (step 5): measured torque std, velocity std
 TQ_NOISE = 0.95e-3
