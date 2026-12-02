@@ -12,14 +12,22 @@ and **Open** (what it left unresolved). Commits are given where there is one.
 ## Current state (update with every entry)
 
 - **Branch:** `moteus` (from `feature/p2p-dob-bilateral` at `7036ace`).
-- **Plan step:** 8 (user hand tests) in progress.
-- **Operating point for hand tests:** `p2p_moteus.py --wn 10 --kf 100`
-  (g 80, ζ 1, cogging 100 %, friction 0, **Pi-side velocity**). Smooth by hand.
-  ωn 20 is stable hands-off but **buzzes with hands on** (18–60 Hz, 10–20 mN·m
-  rms; step 8 entry).
+- **Plan step:** 8 (user hand tests) in progress; paused for the bus upgrade.
+- **Operating point:** `p2p_moteus.py --wn 10 --kf 150` (g 80, ζ 1, cogging 100 %,
+  friction 0, Pi-side velocity, cap 0.1). Felt inertia 0.34–0.48× the handle
+  rotor (as light as the STM teleop), felt friction 6–7 mN·m. Kf 200 and any
+  `--fric` at Kf 150 buzz: limited by stability margin, i.e. **loop delay**.
+- **Next (root cause):** 120 Ω termination (user, 2026-12-02), then CAN-FD at
+  5 Mbit/s with BRS, re-measure the delay budget and the torque-reading lag,
+  then re-find the Kf / ωn limits. Expected ~930 Hz (2026-12-01 budget).
+- **Decided not to do:** friction-term workarounds (reverted `4410683`);
+  shrinking the command frame (48 → 32 B saves ~0.14 ms at 1 Mbit, ~0.03 ms at
+  5 Mbit, and would drop the controller-side torque cap).
 - **Torque:** cap 0.1 N·m at the saved 5 A. Burst runs: `--max-current 20 --cap ≤ 0.5`
   (RAM only, restored at exit), hold trip above 0.13 N·m for 2 s.
-- **Loop:** 573–581 Hz (44-byte command at 1 Mbit/s; bus-limited, law 49 µs).
+- **Pi:** new power supply 2026-12-01 (it was under-voltage and throttling).
+- **Loop:** ~600 Hz (44-byte command padded to 48 at 1 Mbit/s; CAN wire time ~50 %
+  of the cycle, USB/adapter ~32 %, Pi ~10 %; law 29 µs).
 - **Known sensing lags (step 7):** moteus velocity register 34° behind position
   at 26.8 Hz (do not use it in the law); torque reading ~2 ms behind command.
   Sim (`p2p_sim.py`) is calibrated to these and predicts the limit at ωn ≈ 30–40.
@@ -32,7 +40,7 @@ and **Open** (what it left unresolved). Commits are given where there is one.
 - **CAN:** 1 Mbit/s, CAN-FD frames without bit-rate switch. No termination
   at the c1 end yet.
 - **Controller config (both, saved to flash):** factory + `servopos` limits
-  nan, `servo.max_current_A` 5, `servo.max_velocity` 5, `servo.timeout_mode` 0;
+  nan, `servo.max_current_A` 5, `servo.max_velocity` 10 (5 until 2026-12-01), `servo.timeout_mode` 0;
   motor 2 also `id.id 2`. Dumps: `config/idN_factory_*.cfg`, `config/idN_step3_*.cfg`.
 - **Torque command path:** position mode, kp = kd = 0, feedforward torque
   (current mode has **no watchdog**; see step 3).
@@ -977,3 +985,7 @@ sizes (CAN-FD, no BRS: 48 B extended-ID command ≈ 0.50 ms, 32 B reply ≈ 0.33
 Not covered by any of these: the ~2 ms lag of the torque reading (step 7).
 Part of it is one cycle of transport; the rest may be filtering inside moteus.
 Measure it again after the bus change.
+
+**Decisions (user):** friction-term change reverted (`4410683`; `--fric` kept,
+default 0). Compact command frame skipped (see current state). Termination
+resistor goes in 2026-12-02.
