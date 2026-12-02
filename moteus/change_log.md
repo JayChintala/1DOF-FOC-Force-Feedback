@@ -872,3 +872,30 @@ messages. Both controllers answer (mode 0, no fault). Motor 1 now also saved at
 Hands-off 15 s at ωn 10 / Kf 100 / fric 100: no missed replies, **608 Hz** (dt
 p99 1.93 ms; 560–590 Hz before: the Pi had been throttling), gap p95 1.3 mrev.
 In the first ~3.5 s the shafts rocked ±0.05 rev together, then stuck and stayed still.
+
+**Free space, Kf 100 + fric 100, ramp 0.2** (`…FR100_VS0.2…_FREE_20261201_224741`, 40 s,
+complete, 598 Hz). User: "feels light, but it starts vibrating at small turns".
+
+| | Kf 150, fric 0 (`…_210351`) | Kf 100, fric 100 |
+|---|---|---|
+| Felt inertia, × handle rotor | 0.48× | 0.90× (predicted 1.0×; R² 0.64) |
+| **Felt friction** | 6.0 mN·m | **0.5 mN·m** |
+
+Common-mode / differential command ripple (rms above a 25-sample mean) in 0.25 s
+windows, binned by motor 2's median speed:
+
+| \|v2\| rev/s | Kf 150, fric 0 | Kf 100, fric 100 |
+|---|---|---|
+| < 0.03 | 1.7 / 1.6 | 2.2 / 1.5 |
+| 0.03–0.1 | 2.3 / 2.0 | **3.0 / 1.8** (common mode peak ~20 Hz) |
+| 0.1–0.2 | 3.4 / 3.5 | 3.6 / 2.8 |
+| 0.2–0.4 | 3.9 / 4.3 | 4.2 / 3.3 |
+| 0.4–1 | 5.1 / 7.5 | 5.3 / 4.4 |
+| > 1 | 5.9 / 10.0 | 7.6 / 6.2 |
+
+The extra ripple is in common mode at low speed (0.03–0.1 rev/s: +30 %, ~20 Hz),
+which is inside the friction term's ramp (|v| < 0.2), where it acts as negative
+damping. It is also where the residual cogging is no longer masked by friction.
+The rms is small; the hand feels it because nothing else is there at small
+turns. Next: hand A/B of a wider ramp (`--fric-vsat 0.4`) and less compensation
+(`--fric 60`).
