@@ -899,3 +899,29 @@ damping. It is also where the residual cogging is no longer masked by friction.
 The rms is small; the hand feels it because nothing else is there at small
 turns. Next: hand A/B of a wider ramp (`--fric-vsat 0.4`) and less compensation
 (`--fric 60`).
+
+**Hand A/B of the friction term** (Kf 100, `--guide free`, 40 s each, all complete).
+Common-mode ripple (mN·m, same binning) by motor 2 speed:
+
+| \|v2\| rev/s | fric 100, ramp 0.2 (`_224741`) | fric 100, **ramp 0.4** (`_225235`) | **fric 60**, ramp 0.2 (`_225325`) | Kf 150 fric 0 (ref.) |
+|---|---|---|---|---|
+| < 0.03 | 2.1 | 1.2 | 1.4 | 1.7 |
+| 0.03–0.1 | 3.2 | **2.4** | 2.9 | 2.3 |
+| 0.1–0.2 | 3.6 | **5.1** | 3.6 | 3.4 |
+| 0.2–0.4 | 4.3 | **6.4** | 3.9 | 3.9 |
+| 0.4–1 | 5.5 | 4.9 | 5.4 | 5.1 |
+| > 1 | 7.6 | 7.3 | 6.5 | 5.9 |
+
+**The extra ripple follows the ramp:** widening it to 0.4 cures 0.03–0.1 rev/s
+but moves the excess up to 0.1–0.4 rev/s. So the ramp's negative damping is the
+cause, not cogging. Fric 60 is in between at all speeds.
+
+The felt-friction fits on these two runs are not usable (R² 0.12 / 0.15; 9.9 /
+11.2 mN·m). Most of the motion was slow, inside the ramp, where the model's
+sign(v) does not apply. Fix the fit to use only |v| > the ramp.
+
+**Proposed (needs approval):** take the friction term's direction from
+the hand instead of from measured velocity, e.g. `sat((f1+f2) / F_SAT)` (the
+common-mode push that makes the shafts move) or velocity low-passed by the
+observer. Feeding back measured velocity through a steep ramp is what makes it
+negative damping.
