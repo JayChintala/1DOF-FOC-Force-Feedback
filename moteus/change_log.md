@@ -807,3 +807,24 @@ Sim (`p2p_sim.py`, calibrated timing, Kf 150, 3 s), after the first 1 s:
 **Proposed (needs approval):** V_SAT 0.05 → 0.2 rev/s (full compensation above
 0.2 rev/s, hand moves are 0.3–3 rev/s), plus a `--fric-vsat` option, then
 re-run `--guide free --fric 100` hands-off first.
+
+**Done (approved):** `rig.FRIC_V_SAT` 0.2, `Gains.fric_vsat`, `--fric-vsat`
+(log name `_VS<v>` when `--fric` > 0). Sim with the new option: same as above.
+
+**Hands-off check on the rig (ωn 10, g 80, ramp 0.2, cap 0.1; 12–20 s):**
+
+| Kf % | fric % | motion | \|v1\| p95 | common-mode ripple |
+|---|---|---|---|---|
+| 150 | 100 | **192–225 mrev** | 0.93–0.97 rev/s | 5.0–5.6 mN·m @ 15–26 Hz |
+| 150 | 50 | **64 mrev** | 0.57 rev/s | 3.8 mN·m @ 20 Hz |
+| 100 | 100 | 4 mrev | 0.08 rev/s | 2.0 mN·m @ 14 Hz |
+| 100 | 50 | 2 mrev | 0.09 rev/s | 2.1 mN·m @ 17 Hz |
+
+The wider ramp removed the slow drift, but at **Kf 150 any friction
+compensation gives a 15–26 Hz common-mode shake** with no one touching it (no
+trip: below the 50 mN·m oscillation level). The sim did not predict this (its
+plant friction model is cruder). Reading: the motors' own friction is most of
+the common-mode loop's damping, which at Kf 150 already had little margin (the
+26 Hz hands-off peak). **Kf 100 + fric 100 is still hands-off.** The trade-off:
+Kf 150 = lighter (0.34–0.48× rotor) with 6–7 mN·m friction, or Kf 100 + fric
+100 = heavier (predicted 1.0×) with less friction. Hand test next.
