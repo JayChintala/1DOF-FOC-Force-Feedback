@@ -777,4 +777,33 @@ teleop and ~4× lighter than the STM P2P**, which was held to Kf 50 by its wobbl
 Felt friction in absolute terms is higher (the mj5208 has more friction of its
 own); `--fric` is next.
 
-**Next:** `--guide ab` at Kf 150, then `--guide free --fric 100`.
+**`--guide ab`** (Kf 150, two runs): `…AB_210528` ended at 51 s on the gap trip
+(0.250 rev, push phase); `…AB_210842` ran the full 60 s. Felt inertia
+0.34× / 0.40× the handle rotor (R² 0.82 / 0.79), friction 7.3 / 6.9 mN·m:
+consistent with the free run. Speed ripple not measurable: the slow turns covered
+only 34–83 % of a revolution (the metric needs ≥ 95 %; turn at least one full
+turn each way). No holds detected (none ≥ 0.5 s with both shafts still).
+
+**`--guide free --fric 100`** (`…FR100…_FREE_210951`): user: "kept the motors
+spinning after 5 seconds and it vibrated when I disturbed it". From engage, both
+shafts hunted together at ±0.2 rev/s, hands off; **oscillation trip** at ~10 s.
+
+Cause: the friction term `c·Fc·sat(v / V_SAT)` with Fc 5 mN·m and V_SAT 0.05 rev/s
+is a slope of 0.1 N·m per rev/s around zero speed, i.e. **negative damping**,
+times Kf/(2G) ≈ 1.5 in the common mode. The Pi velocity's quantization step
+(~0.035 rev/s per count at 1.74 ms) alone spans most of that band. V_SAT was set
+before step 7, against the register velocity (noise 13 mrev/s).
+
+Sim (`p2p_sim.py`, calibrated timing, Kf 150, 3 s), after the first 1 s:
+
+| fric % | V_SAT rev/s | at rest: \|v\| rms, motion | after a 30 mN·m kick |
+|---|---|---|---|
+| 0 | 0.05 | 0, 0 | still |
+| **100** | **0.05** | **0.27 rev/s, 101 mrev (hunting: reproduces the rig)** | 0.20 rev/s, 90 mrev |
+| 50 | 0.05 | still | still |
+| 100 | 0.20 | still | still |
+| 100 | 0.50 | still | still |
+
+**Proposed (needs approval):** V_SAT 0.05 → 0.2 rev/s (full compensation above
+0.2 rev/s, hand moves are 0.3–3 rev/s), plus a `--fric-vsat` option, then
+re-run `--guide free --fric 100` hands-off first.
