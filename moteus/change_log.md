@@ -696,3 +696,54 @@ continuous (≈ 0.37 N·m); raise the hold trip after a timed hold test.
 
 **Next time:** check both controllers answer with no fault and read
 `servo.max_current_A` 5 before running.
+
+---
+
+## 2026-12-01: Fault vs limit codes, temperature logging, analysis tool, hands-off Kf × g sweep
+
+**Power-up check:** both controllers mode 0, no fault, 24 °C; `servo.max_current_A`
+5, `timeout_mode` 0, `position_min` nan. **The step 3 config persists across a
+power cycle** (closes that open item).
+
+**Code (`p2p_moteus.py`):**
+- Register 0x00f split by mode. Mode 1 → fault (32–52, named). In a running
+  mode, ≥ 96 is a limit flag: 100/101/106 (board / motor / FET-junction
+  temperature) stop with "thermal limit, let it cool"; 103 (position limit) stops;
+  96–99, 102, 104, 105 keep running and are counted in the summary
+  (`limit_cycles`).
+- CSV gets `temp1, code1, temp2, code2` (temperature °C, register 0x00f);
+  JSON summary gets `temp_max_c`, `temp_rise_c`, `limit_cycles`.
+
+**New: `tools/analyze.py`.** The moteus counterpart of the STM rig's
+`p2p_ab.py` / `p2p_compare.py` / `p2p_feel.py`, in SI units: rest ripple
+(common / differential), felt inertia and friction on motor 2 (`--guide free|ab`
+only), motor-1 lag, holds (force matching, drift), angle-locked speed ripple
+(`--guide ab`). The STM numbers are printed as multiples of each rig's handle
+rotor (STM P2P Kf 50 ≈ 2.0×, teleop ≈ 0.4–0.7×). On the 2026-11-30 unguided
+two-hand runs the feel fit gave nonsense (negative inertia, R² < 0.2), so it
+runs on guided runs only.
+
+**Hands-off sweep** (ωn 10, cap 0.1, 20 s each, Pi velocity; `analyze.py --rest`;
+ripple = rms above a 25-sample moving average):
+
+| Kf % | g rad/s | common mode mN·m @ peak | differential mN·m @ peak | end |
+|---|---|---|---|---|
+| 50 | 80 | 0.04 @ 40 Hz | 1.31 @ 180 Hz | complete |
+| 100 | 80 | 0.52 @ 170 Hz | 1.34 @ 263 Hz | complete |
+| 150 | 80 | 1.17 @ 27 Hz | 1.42 @ 278 Hz | complete |
+| 200 | 80 | 1.88 @ 26 Hz | 1.33 @ 265 Hz | complete |
+| 50 | 150 | 0.18 @ 44 Hz | 1.69 @ 266 Hz | complete |
+| 100 | 150 | 0.95 @ 280 Hz | 1.69 @ 221 Hz | complete |
+| 150 | 150 | 2.02 @ 33 Hz | 1.76 @ 286 Hz | complete |
+| 200 | 150 | 3.06 @ 255 Hz | 1.68 @ 232 Hz | complete |
+
+All eight stable (no trips, gap p95 ≤ 0.12 mrev, ≤ 2 °C rise). Unlike the STM
+rig, there is **no hands-off wobble at any Kf up to 200 % or g 150**: the STM
+rig was held to Kf 50 / g 80 by its ~20 Hz wobble. Common-mode ripple grows
+about linearly with Kf (observer noise times Kf) and with g. At Kf ≥ 150, g 80
+a 26–27 Hz peak appears in common mode, a sign of shrinking margin. The
+differential ripple (~1.3–1.7 mN·m, 180–290 Hz) does not depend on Kf: it is
+the position-difference velocity's quantization noise times Kv.
+
+**Next:** hand tests: Kf sweep by feel (150, 200 at g 80), then `--guide free`,
+`--guide ab` and holds at the chosen point, analysed with `tools/analyze.py`.
