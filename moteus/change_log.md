@@ -828,3 +828,31 @@ the common-mode loop's damping, which at Kf 150 already had little margin (the
 26 Hz hands-off peak). **Kf 100 + fric 100 is still hands-off.** The trade-off:
 Kf 150 = lighter (0.34–0.48× rotor) with 6–7 mN·m friction, or Kf 100 + fric
 100 = heavier (predicted 1.0×) with less friction. Hand test next.
+
+---
+
+## 2026-12-01: Kf 100 + fric 100 hand runs; velocity trip; Pi under-voltage
+
+`--wn 10 --kf 100 --cap 0.1 --fric 100 --guide free` (user), three attempts:
+
+| Log | End |
+|---|---|
+| `…FREE_215742` | velocity trip, motor 1 \|v\| 4.02 > 4.0 rev/s |
+| `…FREE_215811` | velocity trip, motor 1 \|v\| 4.12 > 4.0 rev/s |
+| `…FREE_215831` | motor 1 no reply for 3 cycles at 8.6 s (two 4.2 ms cycles just before; max \|v\| 1.6 rev/s, no limit flags) |
+
+User: "why is there a speed limit". The 4 rev/s trip (`VEL_TRIP`) is the
+script's, under the saved `servo.max_velocity` 5 rev/s (step 3). Both are
+safety margins for bare shafts, not motor limits (mj5208 no-load ≈ 130 rev/s at
+24 V). With friction cancelled, quick flicks pass 4 rev/s.
+
+Felt dynamics on the 8.6 s run (motor 2): J_felt 0.64× the handle rotor
+(predicted 1.0×), **friction 1.3 mN·m (vs 6–7 at fric 0)**, R² 0.39 (short
+run, low fit quality). The compensation works in hand use.
+
+**Pi under-voltage.** `dmesg`: 63 "Undervoltage detected" since boot, about
+every 10–20 s during these runs; `vcgencmd get_throttled` = 0x50005
+(under-voltage now, throttled now, both seen since boot). Both fdcanusb adapters
+are powered from the Pi's USB. Likely cause of the missed replies. It may also
+explain the reboot (`/tmp` cleared) earlier in the day. Needs a proper 5.1 V / 3 A
+supply (or a powered USB hub for the adapters).
