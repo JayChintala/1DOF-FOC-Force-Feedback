@@ -36,6 +36,7 @@ class Gains:
     kf_pct: float = 50.0          # % of 2*G_REF
     dob_g: float = 80.0           # rad/s
     fric_pct: float = 0.0         # % of Fc subtracted in the RFOB
+    fric_vsat: float = rig.FRIC_V_SAT   # rev/s, ramp half-width of the friction term
     cog_pct: float = 100.0        # % of the cogging map removed / fed forward
     cap: float = 0.05             # N*m, output clamp
 
@@ -129,7 +130,7 @@ class P2PLaw:
                 self.z[k] = i_in + kk * v          # d = i_in: at rest, all of it
             self.z[k] += a * (i_in + kk * v - self.z[k])
             self.d[k] = self.z[k] - kk * v
-            fr = rig.FC[k] * max(-1.0, min(1.0, v / rig.FRIC_V_SAT))
+            fr = rig.FC[k] * max(-1.0, min(1.0, v / g.fric_vsat))
             self.f[k] = -(self.d[k] - c_fric * fr)
         if self.x0 is None:
             self.x0 = {k: meas[k][0] for k in rig.MOTORS}
