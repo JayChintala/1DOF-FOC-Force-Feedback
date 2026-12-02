@@ -925,3 +925,55 @@ the hand instead of from measured velocity, e.g. `sat((f1+f2) / F_SAT)` (the
 common-mode push that makes the shafts move) or velocity low-passed by the
 observer. Feeding back measured velocity through a steep ramp is what makes it
 negative damping.
+
+---
+
+## 2026-12-01: Loop delay budget (measurement only, no code change)
+
+User: stop adding fixes to the law; find the root cause. Reading: the limits
+seen since step 7 (ωn 20 buzz, Kf 200 buzz in the hand, friction compensation
+shaking at Kf 150) are all the same **stability margin**, set by loop delay.
+**Operating point back to `--wn 10 --kf 150 --fric 0`.** Reverting `--fric-vsat`
+and the ramp change is agreed but held (user: no code changes yet).
+
+**Probe** (throwaway script, not in the repo: raw SocketCAN with kernel receive
+timestamps and the adapter's TX echo (`CAN_RAW_RECV_OWN_MSGS`); 1500 exchanges
+per case; position mode, kp = kd = 0, τ = 0, hands-off; p50 shown):
+
+| | query only (8 B → 32 B reply) | P2P command (48 B → 32 B reply) |
+|---|---|---|
+| Python send → adapter TX echo | 0.27 ms | 0.28–0.30 ms |
+| TX echo → reply arrives (kernel) | 0.58 ms | 1.05 ms |
+| reply → Python wakes | 0.03 ms | 0.03–0.06 ms |
+| **send → reply in Python, one bus** | **0.88 ms** | **1.36–1.42 ms** |
+| both buses at once (`cycle()`) | — | 1.49 ms |
+| `law.step` | — | 29 µs |
+
+The TX echo time does not depend on command size, so the adapter echoes on
+accepting the frame, not after sending it; command wire time sits in "echo →
+reply". The 40 extra command bytes cost 0.47 ms, as 1 Mbit/s predicts
+(320 bits + stuffing).
+
+**Budget of one 1.65 ms cycle (608 Hz, new Pi supply)**, estimated from frame
+sizes (CAN-FD, no BRS: 48 B extended-ID command ≈ 0.50 ms, 32 B reply ≈ 0.33 ms):
+
+| Part | ms | share |
+|---|---|---|
+| CAN wire time (command + reply, 1 Mbit/s) | ≈ 0.83 | ~50 % |
+| USB both ways, adapters, moteus turnaround | ≈ 0.53 | ~32 % |
+| second bus in parallel (two adapters, one USB host) | ≈ 0.08 | ~5 % |
+| Pi: wake, law (29 µs), checks, logging | ≈ 0.16 | ~10 % |
+
+**Expected effect of each fix (estimates):**
+
+| Fix | wire time | cycle | loop rate |
+|---|---|---|---|
+| now | 0.83 ms | 1.65 ms | ~600 Hz |
+| termination + 5 Mbit/s BRS | ≈ 0.25 ms | ≈ 1.07 ms | ~930 Hz |
+| compact command (~20 B), 1 Mbit/s | ≈ 0.6 ms | ≈ 1.4 ms | ~710 Hz |
+| both | ≈ 0.2 ms | ≈ 0.95 ms | ~1050 Hz |
+| + SPI CAN-FD HAT instead of USB adapters | — | − 0.1 to 0.3 ms | ~1.1–1.3 kHz |
+
+Not covered by any of these: the ~2 ms lag of the torque reading (step 7).
+Part of it is one cycle of transport; the rest may be filtering inside moteus.
+Measure it again after the bus change.
