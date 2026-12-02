@@ -865,3 +865,10 @@ adapter is enumerated and up (ERROR-ACTIVE, berr 0/0), frames go out (TX count
 rises), no reply; `ip link` down/up did not help. Pending a physical check (ESC 1
 LED, its CAN lead, replug adapter 1: USB first, then CAN). Until motor 1 is set
 to 10, it limits at 5 rev/s (limit flag 96, counted, no trip).
+
+**New Pi power supply (user).** After boot: `get_throttled` 0x0, no under-voltage
+messages. Both controllers answer (mode 0, no fault). Motor 1 now also saved at
+`servo.max_velocity` 10 (read back; both: max current 5, timeout_mode 0).
+Hands-off 15 s at ωn 10 / Kf 100 / fric 100: no missed replies, **608 Hz** (dt
+p99 1.93 ms; 560–590 Hz before: the Pi had been throttling), gap p95 1.3 mrev.
+In the first ~3.5 s the shafts rocked ±0.05 rev together, then stuck and stayed still.
