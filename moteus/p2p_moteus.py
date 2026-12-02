@@ -53,7 +53,7 @@ import sys
 import time
 
 import rig
-from moteus_raw import (MODE_POSITION, MODE_STOPPED, MODE_TIMEOUT, QUERY_ONLY, STOP,
+from moteus_raw import (MODE_FAULT, MODE_POSITION, MODE_STOPPED, MODE_TIMEOUT, QUERY_ONLY, STOP,
                         Bus, Command, cycle)
 from p2p_law import CoggingMap, DiffVelocity, Gains, P2PLaw
 
@@ -119,7 +119,29 @@ GUIDES = {
 CSV_FIELDS = ["t_s", "dt_ms", "phase",
               "x1", "v1", "tq1", "cmd1", "th1", "d1", "f1", "cog1",
               "x2", "v2", "tq2", "cmd2", "th2", "d2", "f2", "cog2",
-              "gap", "vreg1", "vreg2"]      # vN = velocity the law used; vregN = moteus register
+              "gap", "vreg1", "vreg2",      # vN = velocity the law used; vregN = moteus register
+              "temp1", "code1", "temp2", "code2"]   # controller temperature [C], reg 0x00f
+
+
+# Register 0x00f holds two kinds of code (moteus registers reference):
+# with mode 1 (fault), why the controller stopped; in a running mode, a
+# non-zero value >= 96 says which limit is holding the output back. Until
+# step 8 any non-zero value tripped as a "fault"; the 0.5 N*m run stopped on
+# 106 (FET junction temperature limit) and was misreported that way.
+FAULTS = {32: "calibration", 33: "motor driver", 34: "over voltage", 35: "encoder",
+          36: "motor not configured", 37: "pwm cycle overrun", 38: "over temperature",
+          39: "outside limit", 40: "under voltage", 41: "config changed",
+          42: "theta invalid", 43: "position invalid", 44: "driver enable",
+          45: "stop position deprecated", 46: "timing violation",
+          47: "bemf feedforward no accel", 48: "invalid limits",
+          49: "position control error", 50: "velocity control error",
+          51: "FET junction over temperature", 52: "motor over temperature"}
+LIMITS = {96: "max velocity", 97: "max power", 98: "max system voltage", 99: "max current",
+          100: "board temperature", 101: "motor temperature", 102: "commanded max torque (cap)",
+          103: "position limit", 104: "flux braking", 105: "field weakening",
+          106: "FET junction temperature"}
+LIMITS_THERMAL = {100, 101, 106}      # stop: let it cool
+LIMITS_STOP = {103}                   # position limits are off (nan); seeing one is wrong
 
 
 class Trip(Exception):
@@ -217,9 +239,15 @@ def meas_of(reg):
 
 def check(k, reg, cap):
     """Raise Trip on any unsafe readback from motor k."""
-    if reg[R_FAULT]:
-        raise Trip(f"motor {k}: controller fault {int(reg[R_FAULT])}")
     mode = int(reg[R_MODE])
+    code = int(reg[R_FAULT])
+    if mode == MODE_FAULT:
+        raise Trip(f"motor {k}: controller fault {code} ({FAULTS.get(code, 'unknown')})")
+    if code in LIMITS_THERMAL:
+        raise Trip(f"motor {k}: thermal limit {code} ({LIMITS[code]}), controller "
+                   f"{reg[R_TEMP]:.0f} C. Let it cool; hold hard pushes shorter")
+    if code in LIMITS_STOP:
+        raise Trip(f"motor {k}: limit {code} ({LIMITS[code]})")
     if mode == MODE_TIMEOUT:
         raise Trip(f"motor {k}: moteus watchdog fired (commands stopped arriving)")
     if mode != MODE_POSITION:
@@ -245,8 +273,9 @@ def preflight(buses):
         if int(reg[R_MODE]) not in (MODE_STOPPED,):
             print(f"  motor {k}: mode {int(reg[R_MODE])} -> sending stop")
             buses[k].send(STOP, reply=False)
-        if reg[R_FAULT]:
-            raise Trip(f"motor {k}: fault {int(reg[R_FAULT])} before start")
+        if int(reg[R_MODE]) == MODE_FAULT:
+            code = int(reg[R_FAULT])
+            raise Trip(f"motor {k}: fault {code} ({FAULTS.get(code, 'unknown')}) before start")
         if not VOLT_RANGE[0] <= reg[R_VOLT] <= VOLT_RANGE[1]:
             raise Trip(f"motor {k}: supply {reg[R_VOLT]:.1f} V outside {VOLT_RANGE}")
         if reg[R_TEMP] > TEMP_TRIP - 10:
@@ -329,7 +358,7 @@ def main():
                     raise Trip("no replies while waiting to engage")
                 continue
             for k, r in got.items():
-                if r[R_FAULT] or int(r[R_MODE]) == MODE_TIMEOUT:
+                if int(r[R_MODE]) in (MODE_FAULT, MODE_TIMEOUT) or int(r[R_FAULT]) in LIMITS_THERMAL:
                     check(k, r, a.cap)
             pos = {k: r[R_POS] for k, r in got.items()}
             if win_pos is None or any(abs(pos[k] - win_pos[k]) > STILL_POS for k in pos):
@@ -352,6 +381,7 @@ def main():
             if a.vel == "pi":
                 meas[k] = (meas[k][0], 0.0, meas[k][2], meas[k][3])
         tau = {k: 0.0 for k in rig.MOTORS}
+        last = {k: got[k] for k in rig.MOTORS}          # last reply, for temp / code
         engaged_at = time.perf_counter()
         t_prev = engaged_at
         osc_level = min(0.5 * a.cap, OSC_LEVEL_MAX)
@@ -381,6 +411,7 @@ def main():
                 else:
                     misses[k] = 0
                     check(k, r, a.cap)
+                    last[k] = r
                     meas[k] = meas_of(r)
                     vreg[k] = r[R_VEL]
                     if a.vel == "pi":
@@ -421,7 +452,8 @@ def main():
                          0.0 if a.dry_run else tau[1], meas[1][3], law.d[1], law.f[1], law.cog_ff[1],
                          meas[2][0] - law.x0[2], meas[2][1], meas[2][2],
                          0.0 if a.dry_run else tau[2], meas[2][3], law.d[2], law.f[2], law.cog_ff[2],
-                         law.err, vreg[1], vreg[2]))
+                         law.err, vreg[1], vreg[2],
+                         last[1][R_TEMP], int(last[1][R_FAULT]), last[2][R_TEMP], int(last[2][R_FAULT])))
             win_n += 1
             if now >= next_print:
                 hz = win_n / (now - win_t) if now > win_t else 0.0
@@ -478,6 +510,14 @@ def pct(xs, q):
     return xs[min(len(xs) - 1, int(q * (len(xs) - 1)))] if xs else float("nan")
 
 
+def counts(rows, i):
+    out = {}
+    for r in rows:
+        if r[i]:
+            out[r[i]] = out.get(r[i], 0) + 1
+    return out
+
+
 def summarize(rows, dts, miss_total, a):
     if not rows:
         return None
@@ -491,7 +531,11 @@ def summarize(rows, dts, miss_total, a):
              gap_max_mrev=1e3 * max(gaps),
              max_abs_cmd=max(max(abs(r[6]), abs(r[14])) for r in rows),
              sat_pct=100.0 * sum(1 for r in rows if max(abs(r[6]), abs(r[14])) >= 0.999 * a.cap) / len(rows),
-             contact_cycles=len(contact))
+             contact_cycles=len(contact),
+             temp_max_c={1: max(r[22] for r in rows), 2: max(r[24] for r in rows)},
+             temp_rise_c={1: rows[-1][22] - rows[0][22], 2: rows[-1][24] - rows[0][24]},
+             limit_cycles={k: {LIMITS.get(c, str(c)): n for c, n in counts(rows, i).items()}
+                           for k, i in ((1, 23), (2, 25))})
     if contact:
         s["force_mismatch_pct"] = (100.0 * sum(abs(f1 + f2) for f1, f2 in contact)
                                    / sum(max(abs(f1), abs(f2)) for f1, f2 in contact))
@@ -506,6 +550,12 @@ def print_summary(s):
     print(f"  gap |x1-x2|: p50 {s['gap_p50_mrev']:.2f}  p95 {s['gap_p95_mrev']:.2f}  "
           f"max {s['gap_max_mrev']:.2f} mrev;  max |cmd| {1e3 * s['max_abs_cmd']:.1f} mN*m, "
           f"saturated {s['sat_pct']:.1f} % of cycles")
+    print(f"  controller temperature: max {s['temp_max_c'][1]:.0f} / {s['temp_max_c'][2]:.0f} C, "
+          f"rise {s['temp_rise_c'][1]:+.0f} / {s['temp_rise_c'][2]:+.0f} C (motor 1 / 2)")
+    for k in rig.MOTORS:
+        if s["limit_cycles"][k]:
+            lim = ", ".join(f"{name} {n}" for name, n in s["limit_cycles"][k].items())
+            print(f"  motor {k} limit flags (cycles): {lim}")
     if "force_mismatch_pct" in s:
         print(f"  force |f1+f2| / |f| while pushed (>10 mN*m): {s['force_mismatch_pct']:.1f} % "
               f"({s['contact_cycles']} cycles)")
