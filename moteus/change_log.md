@@ -758,4 +758,23 @@ motor 2 the peak moves to 14–16 Hz and grows: the hand's mass lowers the
 frequency of the common-mode (force) loop and takes away its margin, so
 the buzz shows up on the held shaft first. **Kf 150 is the hand-test point** (ωn 10, g 80).
 
-**Next:** `--guide free` and `--guide ab` at Kf 150, then `--fric 100`.
+**Free space, `--guide free`** (ωn 10, Kf 150, g 80, cap 0.1; `…KF150…_FREE_20261201_210351`;
+motor 2 moved by hand, motor 1 untouched; `tools/analyze.py`):
+
+| Metric | moteus P2P | STM P2P (Kf 50, 2026-11-22) | STM teleop |
+|---|---|---|---|
+| Felt inertia, × the handle's own rotor | **0.48×** (2.77e-5 kg·m²; predicted 2/Kf = 0.67×; fit R² 0.70) | ≈ 2.0× | ≈ 0.4–0.7× |
+| Felt friction | 6.0 mN·m (≈ 1.2× motor 2's own Coulomb, 5 mN·m) | 28 mA ≈ 1.6 mN·m | 4–17 mA ≈ 0.2–1.0 mN·m |
+| Motor 1 behind motor 2 (velocity cross-correlation) | < 1 cycle (< 1.8 ms) | — | — |
+| Gap \|x1 − x2\| | p95 5.2 mrev (1.9°), rms 2.3 mrev | median 5–6 counts, p95 15–26 | — |
+
+Run complete, no trips, max |cmd| 62 mN·m, never at the cap, 30 °C. Command
+ripple: 2–3 mN·m at 24 Hz with the hand resting on motor 2 (before and between
+moves; hands-off Kf 150 was 1.2), 8–14 mN·m at 1.5–3 rev/s, mostly differential.
+
+**Reading it:** in rotor units, the moteus rig at Kf 150 is **as light as the STM
+teleop and ~4× lighter than the STM P2P**, which was held to Kf 50 by its wobble.
+Felt friction in absolute terms is higher (the mj5208 has more friction of its
+own); `--fric` is next.
+
+**Next:** `--guide ab` at Kf 150, then `--guide free --fric 100`.
