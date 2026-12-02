@@ -856,3 +856,12 @@ every 10–20 s during these runs; `vcgencmd get_throttled` = 0x50005
 are powered from the Pi's USB. Likely cause of the missed replies. It may also
 explain the reboot (`/tmp` cleared) earlier in the day. Needs a proper 5.1 V / 3 A
 supply (or a powered USB hub for the adapters).
+
+**Speed limits raised (user approved):** `VEL_TRIP` 4 → 8 rev/s
+(`p2p_moteus.py`), `servo.max_velocity` 5 → 10 rev/s saved to flash on **motor 2**
+(`tools/conf.py 2 set servo.max_velocity=10 --write`, read back 10), `rig.CONFIG_MAX_VELOCITY` 10.
+**Motor 1 not yet done:** it stopped answering (same as the 8.6 s dropout). Its
+adapter is enumerated and up (ERROR-ACTIVE, berr 0/0), frames go out (TX count
+rises), no reply; `ip link` down/up did not help. Pending a physical check (ESC 1
+LED, its CAN lead, replug adapter 1: USB first, then CAN). Until motor 1 is set
+to 10, it limits at 5 rev/s (limit flag 96, counted, no trip).
