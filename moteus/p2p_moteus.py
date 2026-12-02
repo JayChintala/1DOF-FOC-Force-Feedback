@@ -21,8 +21,6 @@ Knobs (sim, change_log step 5: unstable above Kv = 2*zeta*2*pi*wn ~ 500 /s at
   --kf     force gain, % of 2*G_ref (0..300)        default 50; 100 = half the felt inertia
   --dob-g  observer cutoff, rad/s (20..500)         default 80
   --fric   % of Coulomb friction subtracted (0..150) default 0
-  --fric-vsat  rev/s, speed at which that reaches full (0.02..2) default 0.2
-           (below it the term ramps linearly: a steep ramp is negative damping)
   --cog    % of the cogging map compensated (0..150) default 100
   --cap    torque clamp, N*m                        default 0.05
            (<= 0.95 * Kt * max current: 0.126 at the saved 5 A, 0.50 at 20 A)
@@ -194,7 +192,6 @@ def parse_args():
     p.add_argument("--kf", type=float, default=50.0)
     p.add_argument("--dob-g", type=float, default=80.0)
     p.add_argument("--fric", type=float, default=0.0)
-    p.add_argument("--fric-vsat", type=float, default=rig.FRIC_V_SAT)
     p.add_argument("--cog", type=float, default=100.0)
     p.add_argument("--cap", type=float, default=0.05)
     p.add_argument("--max-current", type=float, default=None,
@@ -215,8 +212,7 @@ def parse_args():
     a = p.parse_args()
     checks = [(1 <= a.wn <= 40, "--wn 1..40"), (0.2 <= a.zeta <= 3, "--zeta 0.2..3"),
               (0 <= a.kf <= 300, "--kf 0..300"), (20 <= a.dob_g <= 500, "--dob-g 20..500"),
-              (0 <= a.fric <= 150, "--fric 0..150"),
-              (0.02 <= a.fric_vsat <= 2, "--fric-vsat 0.02..2"), (0 <= a.cog <= 150, "--cog 0..150"),
+              (0 <= a.fric <= 150, "--fric 0..150"), (0 <= a.cog <= 150, "--cog 0..150"),
               (a.max_current is None or rig.CONFIG_MAX_CURRENT_A <= a.max_current <= BOARD_MAX_CURRENT_A,
                f"--max-current {rig.CONFIG_MAX_CURRENT_A:g}..{BOARD_MAX_CURRENT_A:g}"),
               (0 < a.cap <= cap_limit(a.max_current),
@@ -301,7 +297,7 @@ def stop_all(buses):
 def main():
     a = parse_args()
     gains = Gains(wn_hz=a.wn, zeta=a.zeta, kf_pct=a.kf, dob_g=a.dob_g,
-                  fric_pct=a.fric, fric_vsat=a.fric_vsat, cog_pct=a.cog, cap=a.cap)
+                  fric_pct=a.fric, cog_pct=a.cog, cap=a.cap)
     law = P2PLaw(gains, CoggingMap.load())
     if a.rt:
         try:
@@ -311,12 +307,12 @@ def main():
 
     rig.LOGS.mkdir(exist_ok=True)
     stamp = time.strftime("%Y%m%d_%H%M%S")
-    name = (f"p2p_WN{a.wn:g}_Z{a.zeta:g}_KF{a.kf:g}_G{a.dob_g:g}_FR{a.fric:g}{'_VS%g' % a.fric_vsat if a.fric else ''}_C{a.cog:g}"
+    name = (f"p2p_WN{a.wn:g}_Z{a.zeta:g}_KF{a.kf:g}_G{a.dob_g:g}_FR{a.fric:g}_C{a.cog:g}"
             f"_CAP{a.cap:g}{'_I%g' % a.max_current if a.max_current else ''}{'_' + a.guide.upper() if a.guide else ''}"
             f"{'_' + a.surface if a.surface else ''}{'_VREG' if a.vel == 'reg' else ''}"
             f"{'_DRY' if a.dry_run else ''}_{stamp}")
     print(f"P2P moteus: wn {a.wn:g} Hz, zeta {a.zeta:g}, Kf {a.kf:g} %, DOB g {a.dob_g:g} rad/s, "
-          f"fric {a.fric:g} % (ramp {a.fric_vsat:g} rev/s), cogging {a.cog:g} %, cap {a.cap:g} N*m, watchdog {1e3*a.watchdog:g} ms, "
+          f"fric {a.fric:g} %, cogging {a.cog:g} %, cap {a.cap:g} N*m, watchdog {1e3*a.watchdog:g} ms, "
           f"velocity {a.vel}"
           + ("   ** DRY RUN: 0 torque **" if a.dry_run else ""))
 
