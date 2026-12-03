@@ -1040,3 +1040,39 @@ sponge holds flat (≤ 0.01 N/s), matching 2–5 %; rigid holds at the cap 73–
 (matching 16–17 %); rigid contact ended on the gap trip at the ceiling; first
 sponge attempt tripped on oscillation at 9.1 s (`_233543`), the repeat completed.
 Board temperature max 35 °C.
+
+---
+
+## 2026-12-03: Cogging compensation, residual from existing logs
+
+Method (throwaway script, not in the repo): in free-motion runs, take the
+observer's disturbance `d` (cogging already removed from its input) and
+`d + cog` (what it would see without the removal), at slow speed
+(0.03–0.4 rev/s, so the 14/rev order stays below the observer's 12.7 Hz
+cutoff), friction removed per direction, binned into 256 angle bins, FFT.
+Needs ≥ 90 % of the turn covered. Only one run qualifies:
+`…KF150…_FREE_20261201_210351`, motor 2 (the hand-held shaft). Arm runs and
+the friction runs covered 36–44 %; motor 1 in `_210351` covered 89 %.
+
+| motor 2, angle-locked | before correction | after | left |
+|---|---|---|---|
+| all orders, rms | 7.92 mN·m | 3.03 mN·m | 38 % |
+| 14/rev family (14, 28, 42 …) | 7.11 | 1.38 | **19 %** |
+| 14/rev alone | 9.48 | 0.57 | 6 % |
+| 28/rev | 2.30 | 1.30 | 57 % |
+| 1/rev | 1.42 | 1.00 | — |
+
+The map's own rms on those samples is 7.51 mN·m, close to the "before" 7.92,
+so the method sees the cogging the map describes. Caveats: `d` on motor 2 also
+holds the hand's force, so "after" is an upper bound. Orders far above 14 are
+attenuated by the observer filter in "after" only, so their residual reads
+low. One run, one motor.
+
+STM rig for scale (testing.md 2026-11-19, in-session ripple calibration):
+angle-locked hand force A 24 → 14 mA (−42 %), B 29 → 31 mA (no gain).
+In absolute terms the mj5208's raw cogging (7.9 mN·m rms) is ~4.5× the STM
+motors' (~28.6 mA ≈ 1.7 mN·m).
+
+**Next (needs approval):** a direct hands-off residual test, i.e. the step 4c
+slow sweep repeated with the map fed forward, and full-turn coverage in a
+guided run (`--guide ab` with ≥ 1 turn each way) for the felt speed ripple.
