@@ -187,6 +187,51 @@ A phase whose turning covers < 95 % of the circle is reported as "insufficient c
 
 ---
 
+## moteus rig vs STM rig (2026-12-02, first benchmark, 1 Mbit/s)
+
+New rig: 2× mj5208 on moteus c1, same P2P law (CHANGE 9/10) running on the Pi
+at ~600 Hz (details, every step and fix: `moteus/change_log.md`). Arm = the STM
+rig's 3D-printed arm on motor 1 ("A"); motor 2 is the bare handle ("B").
+Settings: `p2p_moteus.py --wn 10 --kf 150 --cap 0.064` (g 80, cogging map 100 %,
+friction 0, Pi-side velocity). The cap equals the STM ceiling at the arm tip
+(0.8 A × 1.058 N/A = 0.85 N). Analysis: `moteus/tools/compare.py`, the
+`p2p_compare.py` definitions ported (forces at A's tip = torque / 75.7 mm;
+travel in mm). **The STM newtons rest on the scale's 1.058 N/A, which is still
+open (back-EMF Kt predicts 0.76 N/A), so STM forces may read up to 39 % high
+against these.**
+
+**Logs (Pi, `moteus/logs/`):** `p2p_WN10_Z1_KF150_G80_FR0_C100_CAP0.064_{FREE_air_233124,
+TAPS_rigid_233253, CONTACT_rigid_233415, CONTACT_sponge_233558}`. Rigid contact ended
+at 39.6 s on the gap trip (0.25 rev: the handle went past the arm at the ceiling,
+as on the STM rig). The first sponge attempt (`_233543`) tripped at 9.1 s on the
+oscillation trip (motor 1, 32 mN·m reversals during presses); the repeat ran to the end.
+
+| Metric | STM teleop | STM P2P (Kf 50) | **moteus P2P (Kf 150)** | Verdict |
+|---|---|---|---|---|
+| **Felt inertia**, × the handle's own rotor | ≈ 0.4–0.7× | ≈ 2.0× | **0.64×** (R² 0.56; 0.34–0.48× without the arm) | moteus ≈ teleop, ~3× lighter than STM P2P |
+| Felt friction at the handle | 4–17 mA ≈ 0.2–1.0 mN·m | 28 mA ≈ 1.6 mN·m | 4.3 mN·m (0.057 N at 75.7 mm) | moteus higher in absolute terms (mj5208 friction) |
+| **Tap rise**, 10–90 %, B command | 4.0 ms (p25 4, p75 34) | 40.6 ms (p25 26, p75 62) | **10.1 ms** (p25 2.6, p75 72), 24 taps | ~4× faster than STM P2P; spread is wide (bimodal) |
+| Tap rise, hand-force estimate | — | 61 ms | 97 ms (p25 59, p75 137) | slower: the estimate is the g = 80 rad/s observer |
+| **Holds:** drift of \|f_A\| | −0.03 / +0.02 A/s (with contact spring) | rigid −0.085…+0.085 N/s; sponge +0.024 N/s | rigid −0.000 / +0.129 N/s; sponge −0.010 / +0.001 N/s | no fade; sponge flatter than STM |
+| Holds: matching \|f_A + f_B\| / \|f_A\| | (vs a scale) | 0.6–5.9 %, median ~3 % | sponge 2.2 / 5.0 %; rigid 16–17 % **at the cap 73–100 % of the hold** | equal below the cap; rigid holds were clamped |
+| Holds: onset sign flips | 2 | median 2 | 0–3 | equal |
+| **Stiffness at A** | rigid ≥ 1.62, sponge 0.08 N/mm | rigid 0.53, sponge 0.17 | **rigid 4.49, sponge 0.22 N/mm** | rigid ~8× STM P2P (finer encoder: 0.03 vs 0.12 mm per count) |
+| **Rigid / sponge stiffness ratio** | 19.9× | 3.1× | **20.9×** | as distinct as teleop |
+| **Handle travel, contact → 0.7 N** | rigid 45 mm (no spring), 6.0 mm (spring); sponge 56 mm | rigid 2.5 mm, sponge 7.7 mm | **rigid 3.2 mm, sponge 37 mm (11.6×)** | rigid vs soft much clearer in the hand (STM P2P 3.1×, teleop 1.24× without spring) |
+
+**Reading:** with Kf 150 (possible because this rig has no 20 Hz wobble), the
+moteus P2P keeps the STM P2P's contact strengths and gains free-space lightness:
+it is about as light as teleop, a rigid stop is ~8× stiffer at the arm, and rigid
+vs soft differs 21× in stiffness and 12× in handle travel. Taps are 4× faster than
+the STM P2P on the command, but not as fast as teleop's 4 ms, and the spread is
+wide. Weak points: felt friction (the mj5208's own), holds clamped at the 0.85 N
+ceiling (as on STM), one oscillation trip on the sponge.
+
+**Next:** termination + 5 Mbit/s (loop ~600 → ~930 Hz), then repeat this set;
+contact runs also at a higher cap (0.1 N·m = 1.3 N) so holds are not clamped.
+
+---
+
 ## Open issues
 
 1. **~20 Hz common-mode wobble** (hands off). Probably structural; not yet located. **Now the top issue:** it forced Kf 50 % and g 80, which cost P2P its free-space lightness and tap crispness against teleop (2026-11-22 comparison).

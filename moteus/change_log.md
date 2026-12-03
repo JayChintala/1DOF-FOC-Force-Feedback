@@ -1030,3 +1030,13 @@ which is still open (back-EMF predicts 0.76 N/A), so STM newtons may read up to
 
 **Cap for like-for-like:** the STM ceiling was 0.8 A × 1.058 N/A = 0.85 N at the tip
 → **0.064 N·m** here.
+
+**Benchmark results (user, 4 guided runs, Kf 150, cap 0.064):** full table in
+`Peer_to_Peer/testing.md`, "moteus rig vs STM rig (2026-12-02)". In short: felt
+inertia 0.64× rotor (STM P2P 2.0×, teleop 0.4–0.7×); tap rise 10.1 ms on the B
+command (STM P2P 40.6, teleop 4.0; wide spread, p75 72 ms); rigid k 4.49 N/mm,
+sponge 0.22 (20.9×; STM P2P 3.1×); handle travel to 0.7 N 3.2 vs 37 mm (11.6×);
+sponge holds flat (≤ 0.01 N/s), matching 2–5 %; rigid holds at the cap 73–100 %
+(matching 16–17 %); rigid contact ended on the gap trip at the ceiling; first
+sponge attempt tripped on oscillation at 9.1 s (`_233543`), the repeat completed.
+Board temperature max 35 °C.
