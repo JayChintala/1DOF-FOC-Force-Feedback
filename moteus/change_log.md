@@ -1076,3 +1076,26 @@ motors' (~28.6 mA ≈ 1.7 mN·m).
 **Next (needs approval):** a direct hands-off residual test, i.e. the step 4c
 slow sweep repeated with the map fed forward, and full-turn coverage in a
 guided run (`--guide ab` with ≥ 1 turn each way) for the felt speed ripple.
+
+---
+
+## 2026-12-03: Hands-off vibration in the STM rig's bands; comparison page
+
+Hands-off runs re-scored with the STM 2026-11-19 metrics (band-passed shaft
+motion, mrev rms; STM counts / 4000):
+
+| | 10–30 Hz common mode | 40–90 Hz gap |
+|---|---|---|
+| STM P2P, Kf 50 g 80 ωn 20 (its operating point, arm on) | 1.2 | 0.49 |
+| STM P2P, Kf 100 g 150 ωn 20 | 3.45 | 0.65 |
+| moteus, no arm, Kf 50 / 100 / 150 / 200 (g 80) | 0.006 / 0.007 / 0.029 / 0.060 | 0.026–0.034 |
+| moteus, **arm on**, Kf 150 g 80 (two runs) | **0.16 / 0.41** (peak 22–24 Hz) | 0.036 / 0.041 |
+
+**The arm adds a 22–24 Hz common-mode wobble** (6–14× the no-arm level at
+Kf 150), like the STM rig's ~20 Hz wobble that was put down to arm A. Still 3–7×
+below the STM rig's at a third of its Kf. Suspect the arm or its mount
+(structural mode); to check with a tap test or a stiffer mount.
+
+Comparison page (graphs, every chart tagged with which direction is better):
+claude.ai artifact "moteus vs STM P2P" (data: benchmark.csv, stability.csv,
+cogcurve.csv, from the tables in this log and testing.md).
