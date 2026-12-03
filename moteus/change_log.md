@@ -989,3 +989,44 @@ Measure it again after the bus change.
 **Decisions (user):** friction-term change reverted (`4410683`; `--fric` kept,
 default 0). Compact command frame skipped (see current state). Termination
 resistor goes in 2026-12-02.
+
+---
+
+## 2026-12-02: Arm on motor 1; benchmark setup vs the STM rig (at 1 Mbit/s)
+
+User mounted the STM rig's 3D-printed arm on **motor 1** (robot side, "A"); motor 2
+stays the bare handle ("B"). Resistors not available yet, so the benchmark runs
+at 1 Mbit/s first and becomes the "before" for the bus upgrade.
+
+**Plant ID with the arm** (`tools/plant_id.py --ids 1`, `logs/plant_id_20261202_230416`;
+control run on motor 2, `…_230512`). G against measured torque, median by level:
+
+| | 20 mN·m | 30 mN·m | 40 mN·m |
+|---|---|---|---|
+| motor 1 + arm, today | 1110 (most trials barely move) | 2624 | 2882 |
+| motor 2, today (control) | 2606 | 3031 | 3220 |
+| motor 1, 11-30, no arm | 2034 | 2590 | 2521 |
+| motor 2, 11-30 | 2632 | 2842 | 2818 |
+
+Today's runs read 7–14 % higher on the control motor too, so the method has a
+day-to-day bias. As a ratio, motor 1/motor 2 is 0.87–0.90 today vs 0.90–0.91 on
+11-30: the arm adds ≈ 2 % inertia, below the method's scatter (from the STM rig's
+numbers the arm + hub is ≈ 4.8e-6 kg·m², i.e. +7.6 % on the mj5208 rotor; not
+resolved here). **`rig.G[1]` kept at 2500.** New: at 20 mN·m motor 1 now mostly
+does not break away (it did without the arm). The arm adds holding torque at low
+levels (gravity or rubbing; to check).
+
+**Hands-off with the arm** (ωn 10, Kf 150, 20 s): cap 0.046 and cap 0.1 both
+complete, no trips, 603–607 Hz, gap p95 0.21–0.24 mrev, 2 mrev motion,
+common-mode ripple 2.4 / 1.4 mN·m @ 22–24 Hz. Stable.
+
+**New: `tools/compare.py`.** The STM benchmark's `p2p_compare.py` metrics ported
+with the same definitions (impact detector, hold plateau and onset flips, per-press
+stiffness, handle travel to 0.7 N). Positions rev → mm at r = 75.7 mm; forces at A's
+tip = torque / 0.0757 m; thresholds converted (80 mA × 1.058 N/A = 0.085 N; 3000 / 1500 /
+300 counts/s = 0.75 / 0.375 / 0.075 rev/s). STM forces used the scale's 1.058 N/A,
+which is still open (back-EMF predicts 0.76 N/A), so STM newtons may read up to
+39 % high against these. All code paths checked on 2026-12-01 logs.
+
+**Cap for like-for-like:** the STM ceiling was 0.8 A × 1.058 N/A = 0.85 N at the tip
+→ **0.064 N·m** here.
