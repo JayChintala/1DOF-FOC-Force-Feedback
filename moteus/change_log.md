@@ -1131,3 +1131,7 @@ it; Kf 100 did.** With the arm, Kf 150 is near the common-mode loop's limit and 
 now and then (hands-off Kf 150 already showed a 26–27 Hz peak without the arm).
 Root cause is loop delay again → 5 Mbit/s phase. Benchmark repeats stay at
 Kf 150 to match the existing data; the wobble is small (≤ 0.25 mm at the tip).
+
+**Correction (user):** the mount was held down by hand, not clamped. "Clamped" in
+the entry above means hand-held. The Kf 100 vs 150 contrast was under the same
+condition, so the loop-margin reading stands; a real clamp is still to test.
