@@ -1143,3 +1143,22 @@ would push with no control), not with the handle rotor alone. Felt ÷ total:
 **STM teleop 13–22 %**. moteus still beats the STM P2P ~2×, but teleop is better on
 this measure; the earlier "as light as teleop" (handle-rotor ratio) is withdrawn.
 Comparison page updated.
+
+---
+
+## 2026-12-04: Comparison page final, everything in git
+
+The comparison page (claude.ai "moteus vs STM P2P") was cleaned for the PI:
+comparable units only (felt inertia kg·m², friction and cogging mN·m, rendered
+stiffness N·m/rad, vibration mrev). Handle travel and N/mm stiffness dropped:
+the two rigs used different arms. Cogging after correction is now absolute:
+moteus 3.03 vs STM 0.82 (arm) / 1.81 (handle) mN·m. Rigid stiffness 25.7 vs
+3.0 N·m/rad (STM teleop ≥ 9.3). Vibration cards use all 8 arm-on Kf 150 runs:
+median 0.15 (0.04–0.53) mrev at 10–30 Hz, 0.032 (0.023–0.107) at 40–90 Hz.
+Best-fit lines (log-linear in Kf) on the stability scatter. Pros/cons at the foot.
+
+In git now: `comparison/` (page source and its three CSVs; CSVs force-added past
+the repo's `*.csv` ignore), `tools/oneoff/` (the analysis scripts behind the
+2026-11-30 to 12-04 results; `vibration_bands.py` with the corrected band
+scaling), `data/logs_comparison_2026-12-01_to_04.zip` (62 logs, 28 MB: the
+benchmark, stability, cogging, Kf and arm plant-ID runs). All other logs stay on the Pi.

@@ -34,10 +34,11 @@ and how they were fixed.
 | `moteus_raw.py` | Lean raw-SocketCAN driver used by the loop. `--selftest` checks it against the moteus library. |
 | `rig.py` | Every rig constant (IDs, interfaces, Kt, G, friction, data paths), with its source. |
 | `p2p_sim.py` | Offline sim of the same law on the measured plant and Pi-loop timing. |
-| `data/` | Measured maps used by the code (cogging). |
+| `data/` | Measured maps used by the code (cogging); zipped logs behind the STM comparison. |
 | `config/` | Full controller config dumps (`moteus_tool --dump-config`), dated. Restore with `--write-config`. |
 | `pi_setup/` | Pi CAN setup (interface names, bring-up service, ID check) + `install.sh`. |
-| `tools/` | Bench and diagnostic scripts. |
+| `tools/` | Bench and diagnostic scripts; `analyze.py` and `compare.py` for run logs; `oneoff/` for the analysis scripts behind change_log results. |
+| `comparison/` | Source and data of the moteus vs STM comparison page. |
 | `logs/` | Run output on the Pi. Git-ignored; key numbers go in `change_log.md`. |
 
 ## Quick checks (on the Pi)

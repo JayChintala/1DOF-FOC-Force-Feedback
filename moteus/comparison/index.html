@@ -1,0 +1,329 @@
+<meta name="dash-one-writer">
+<meta name="dash-form" content="freeform">
+<style>
+.mv { font-family: var(--font-anthropic-sans); color: var(--color-fg); }
+.mv-title { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); line-height: 1.1; margin: 0 0 var(--cds-gap-sm); }
+.mv-lede { font-size: var(--cds-font-size-body); max-width: 68ch; margin: 0 0 var(--cds-gap-md); }
+.mv-note { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); max-width: 80ch; margin: 0 0 var(--cds-gap-lg); }
+.mv-legend { display: flex; flex-wrap: wrap; gap: var(--cds-gap-md); font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); margin-bottom: var(--cds-gap-lg); }
+.mv-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.mv-sw { width: 14px; height: 10px; border-radius: 2px; display: inline-block; }
+.mv-group { margin: 0 0 var(--cds-gap-xl); }
+.mv-group h2 { font-size: var(--cds-font-size-heading); font-weight: var(--cds-font-weight-medium); margin: 0 0 4px; }
+.mv-group > p { color: var(--color-fg-muted); font-size: var(--cds-font-size-body); margin: 0 0 var(--cds-gap-md); max-width: 75ch; }
+.mv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: var(--cds-gap-md); }
+.mv-card { position: relative; background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); min-width: 0; }
+.mv-card.wide { grid-column: 1 / -1; }
+.mv-card h3 { font-size: var(--cds-font-size-body); font-weight: var(--cds-font-weight-medium); margin: 0; }
+.mv-dir { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); margin: 4px 0 var(--cds-gap-md); display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.mv-better { display: inline-block; border: 1px solid var(--color-border-line); border-radius: 999px; padding: 1px 8px; color: var(--color-fg); font-weight: var(--cds-font-weight-medium); white-space: nowrap; }
+.mv-bars { min-height: 96px; display: grid; gap: 10px; }
+.mv-row { display: grid; grid-template-columns: 9.5em minmax(0, 1fr); align-items: center; gap: 8px; font-size: var(--cds-font-size-caption); cursor: default; }
+.mv-row .mv-name { color: var(--color-fg-muted); }
+.mv-row.mv-hi .mv-name { color: var(--color-fg); font-weight: var(--cds-font-weight-medium); }
+.mv-track { position: relative; height: 22px; display: flex; align-items: center; }
+.mv-bar { height: 14px; border-radius: 0 4px 4px 0; min-width: 2px; }
+.mv-wh { position: absolute; top: 50%; height: 0; border-top: 1.5px solid var(--color-fg-muted); }
+.mv-wh::before, .mv-wh::after { content: ""; position: absolute; top: -5px; height: 9px; border-left: 1.5px solid var(--color-fg-muted); }
+.mv-wh::before { left: 0; } .mv-wh::after { right: 0; }
+.mv-val { margin-left: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--color-fg); }
+.mv-fig { position: relative; min-height: 300px; }
+.mv-fig svg { display: block; width: 100%; }
+.mv-fig text { font-size: 12px; fill: var(--cds-text-secondary); }
+.mv-fig .lbl { fill: var(--color-fg); font-size: 12px; }
+.mv-tip { position: absolute; z-index: 5; pointer-events: none; background: var(--cds-surface-popover); border: 1px solid var(--cds-border); box-shadow: var(--cds-shadow-popover); border-radius: var(--cds-radius); padding: 6px 8px; font-size: var(--cds-font-size-caption); max-width: 260px; }
+.mv-tip b { display: block; font-weight: var(--cds-font-weight-medium); }
+.mv-tip span { color: var(--cds-text-secondary); }
+.mv-fail { color: var(--color-bad); font-size: var(--cds-font-size-caption); }
+.mv-table-wrap { overflow-x: auto; }
+.mv-table { border-collapse: collapse; font-size: var(--cds-font-size-caption); width: 100%; }
+.mv-table th, .mv-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--color-border-line); vertical-align: top; }
+.mv-table td.n { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mv-pc ul { margin: var(--cds-gap-sm) 0 0; padding-left: 1.2em; font-size: var(--cds-font-size-body); line-height: 1.5; }
+.mv-pc li { margin-bottom: 4px; }
+.mv details summary { cursor: pointer; font-weight: var(--cds-font-weight-medium); margin-bottom: var(--cds-gap-sm); }
+</style>
+
+<div class="mv">
+  <h1 class="mv-title" id="title">moteus P2P vs the STM rig</h1>
+  <p class="mv-lede" id="finding">The same disturbance-observer law is more stable and renders contact better on the moteus rig; its larger motors bring more friction, cogging and inertia, so free motion feels heavier.</p>
+  <div class="mv-legend" id="legend" data-source="bench">
+    <span><i class="mv-sw" data-draw="sw" data-s="moteus P2P"></i>moteus P2P (new rig)</span>
+    <span><i class="mv-sw" data-draw="sw" data-s="STM P2P"></i>STM P2P</span>
+    <span><i class="mv-sw" data-draw="sw" data-s="STM teleop"></i>STM teleop (leader–follower)</span>
+  </div>
+
+  <section class="mv-group" id="free">
+    <h2>Free space</h2>
+    <div class="mv-grid">
+      <div class="mv-card" id="c-inertia-abs"><h3>Felt inertia (10⁻⁶ kg·m²)</h3><div class="mv-dir"><span class="mv-better">↓ Lower is better</span></div><div class="mv-bars dash-skeleton" data-draw="bars" data-m="felt_inertia_abs" data-u="" data-source="bench"></div></div>
+      <div class="mv-card" id="c-friction"><h3>Felt friction (mN·m)</h3><div class="mv-dir"><span class="mv-better">↓ Lower is better</span></div><div class="mv-bars dash-skeleton" data-draw="bars" data-m="felt_friction" data-u=" mN·m" data-source="bench"></div></div>
+    </div>
+  </section>
+
+  <section class="mv-group" id="stability">
+    <h2>Stability</h2>
+    <div class="mv-grid">
+      <div class="mv-card" id="c-vibcm"><h3>Wobble at rest, shafts together, 10–30 Hz (mrev rms)</h3><div class="mv-dir"><span class="mv-better">↓ Lower is better</span></div><div class="mv-bars dash-skeleton" data-draw="bars" data-m="vib_cm" data-u=" mrev" data-source="bench"></div></div>
+      <div class="mv-card" id="c-vibgap"><h3>Buzz at rest, gap between shafts, 40–90 Hz (mrev rms)</h3><div class="mv-dir"><span class="mv-better">↓ Lower is better</span></div><div class="mv-bars dash-skeleton" data-draw="bars" data-m="vib_gap" data-u=" mrev" data-source="bench"></div></div>
+      <div class="mv-card" id="c-kfmax"><h3>Highest force gain Kf without buzz in the hand (%)</h3><div class="mv-dir"><span class="mv-better">↑ Higher is better</span></div><div class="mv-bars dash-skeleton" data-draw="bars" data-m="kf_max" data-u=" %" data-source="bench"></div></div>
+      <div class="mv-card wide" id="c-stabchart"><h3>Wobble at rest vs force gain Kf, every hands-off run (dashed: best fit)</h3><div class="mv-dir"><span class="mv-better">↓ Lower is better</span></div><div class="mv-fig dash-skeleton" data-draw="stabchart" data-source="stab" role="img" aria-label="Hands-off common-mode vibration against force gain for the STM rig and the moteus rig with and without the arm"></div></div>
+    </div>
+  </section>
+
+  <section class="mv-group" id="cogging">
+    <h2>Cogging</h2>
+    <div class="mv-grid">
+      <div class="mv-card" id="c-cograw"><h3>Raw cogging, angle-locked (mN·m rms)</h3><div class="mv-dir"><span class="mv-better">↓ Lower is better</span></div><div class="mv-bars dash-skeleton" data-draw="bars" data-m="cog_raw" data-u=" mN·m" data-source="bench"></div></div>
+      <div class="mv-card" id="c-cogleft"><h3>Cogging left after correction (mN·m rms)</h3><div class="mv-dir"><span class="mv-better">↓ Lower is better</span></div><div class="mv-bars dash-skeleton" data-draw="bars" data-m="cog_after" data-u=" mN·m" data-source="bench"></div></div>
+      <div class="mv-card wide" id="c-cogcurve"><h3>moteus handle: cogging torque around one turn, before and after the map</h3><div class="mv-dir"><span class="mv-better">Closer to 0 is better</span></div><div class="mv-fig dash-skeleton" data-draw="cogcurve" data-source="cogcurve" role="img" aria-label="Cogging torque against shaft angle for the moteus handle, before correction swinging about plus and minus 10 mN·m and after correction mostly within plus and minus 4"></div></div>
+    </div>
+  </section>
+
+  <section class="mv-group" id="taps">
+    <h2>Taps</h2>
+    <div class="mv-grid">
+      <div class="mv-card" id="c-tap"><h3>Tap force rise time (ms)</h3><div class="mv-dir"><span class="mv-better">↓ Lower is better</span></div><div class="mv-bars dash-skeleton" data-draw="bars" data-m="tap_rise" data-u=" ms" data-source="bench"></div></div>
+    </div>
+  </section>
+
+  <section class="mv-group" id="contact">
+    <h2>Contact</h2>
+    <div class="mv-grid">
+      <div class="mv-card" id="c-krigid"><h3>Rendered stiffness, rigid stop (N·m/rad)</h3><div class="mv-dir"><span class="mv-better">↑ Higher is better</span></div><div class="mv-bars dash-skeleton" data-draw="bars" data-m="k_rot_rigid" data-u=" N·m/rad" data-source="bench"></div></div>
+      <div class="mv-card" id="c-kratio"><h3>Rigid ÷ sponge stiffness</h3><div class="mv-dir"><span class="mv-better">↑ Higher is better</span></div><div class="mv-bars dash-skeleton" data-draw="bars" data-m="k_ratio" data-u="×" data-source="bench"></div></div>
+    </div>
+  </section>
+
+  <section class="mv-group" id="holds">
+    <h2>Holds</h2>
+    <div class="mv-grid">
+      <div class="mv-card" id="c-match"><h3>Force mismatch during holds (%)</h3><div class="mv-dir"><span class="mv-better">↓ Lower is better</span></div><div class="mv-bars dash-skeleton" data-draw="bars" data-m="hold_match" data-u=" %" data-source="bench"></div></div>
+    </div>
+  </section>
+
+
+  <section class="mv-group" id="summary">
+    <h2>moteus vs the STM rig</h2>
+    <div class="mv-grid mv-pc">
+      <div class="mv-card" id="pros"><h3>Pros</h3><ul>
+        <li>More stable: three times the force gain before buzzing, and far less vibration at rest</li>
+        <li>Better contact rendering: a stiffer wall, and rigid vs soft much easier to tell apart</li>
+        <li>More torque: about 0.5 N·m peak</li>
+        <li>Easier to program: stock firmware and a Python control loop, with a built-in watchdog and fault reporting</li>
+      </ul></div>
+      <div class="mv-card" id="cons"><h3>Cons</h3><ul>
+        <li>More friction</li>
+        <li>More cogging</li>
+        <li>More inertia</li>
+        <li>Together these make free-space motion feel heavier</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <details id="table">
+    <summary>All values with notes</summary>
+    <div class="mv-table-wrap">
+      <table class="mv-table" data-source="bench" data-row-key="metric,system">
+        <thead><tr><th data-field="metric">Metric</th><th data-field="system">System</th><th data-field="value">Value</th><th data-field="lo">Low</th><th data-field="hi">High</th><th data-field="note">Note</th></tr></thead>
+        <tbody data-draw="rows"></tbody>
+      </table>
+    </div>
+  </details>
+</div>
+
+<script>
+{
+  const COLOR = (s) => s.startsWith('moteus') ? dash.colors[0] : s.startsWith('STM P2P') ? dash.colors[1] : 'var(--cds-chart-muted)';
+  const RANK = (s) => s.startsWith('moteus') ? 0 : s.startsWith('STM P2P') ? 1 : 2;
+  const enc = (v) => String(v).replace(/%/g, '%25').replace(/&/g, '%26').replace(/=/g, '%3D');
+  const num = (v) => (v === null || v === '' || v === undefined) ? null : +v;
+  const NS = 'http://www.w3.org/2000/svg';
+
+  function showTip(card, anchorRect, title, note) {
+    let tip = card.querySelector('.mv-tip');
+    if (!tip) { tip = document.createElement('div'); tip.className = 'mv-tip'; card.append(tip); }
+    tip.replaceChildren();
+    const b = document.createElement('b'); b.textContent = title;
+    const n = document.createElement('span'); n.textContent = note || '';
+    tip.append(b, n);
+    tip.hidden = false;
+    const cr = card.getBoundingClientRect();
+    tip.style.left = Math.max(8, Math.min(anchorRect.left - cr.left, cr.width - 270)) + 'px';
+    tip.style.top = (anchorRect.bottom - cr.top + 6) + 'px';
+  }
+  function hideTip(card) { const t = card.querySelector('.mv-tip'); if (t) t.hidden = true; }
+  function failed(el, d) {
+    el.replaceChildren();
+    const p = document.createElement('div');
+    p.className = 'mv-fail';
+    p.textContent = d.status === 'error' ? 'These results did not load.' : '—';
+    el.append(p);
+  }
+
+  dash.draw('sw', (el) => { el.style.background = COLOR(el.dataset.s); });
+
+  dash.draw('val', (el) => {
+    const d = dash.data('bench');
+    if (d.status === 'loading') return;
+    el.classList.remove('dash-skeleton');
+    const r = d.status === 'ok' ? d.data.find((x) => x.metric === el.dataset.m && x.system === el.dataset.s) : null;
+    el.textContent = r ? r.value : '—';
+  });
+
+  dash.draw('bars', (el) => {
+    const d = dash.data('bench');
+    if (d.status === 'loading') return;
+    el.classList.remove('dash-skeleton');
+    if (d.status !== 'ok') { failed(el, d); return; }
+    el.replaceChildren();
+    const m = el.dataset.m, unit = el.dataset.u || '';
+    const rows = d.data.filter((x) => x.metric === m).sort((a, b) => RANK(a.system) - RANK(b.system));
+    const max = d3.max(rows, (r) => Math.max(num(r.value), num(r.hi) ?? 0)) * 1.08 || 1;
+    const card = el.closest('.mv-card');
+    const pct = (v) => (100 * v / max * 0.7) + '%';
+    rows.forEach((r) => {
+      const row = document.createElement('div');
+      row.className = 'mv-row' + (r.system.startsWith('moteus') ? ' mv-hi' : '');
+      const name = document.createElement('span');
+      name.className = 'mv-name';
+      name.textContent = r.system;
+      const track = document.createElement('div');
+      track.className = 'mv-track';
+      const bar = document.createElement('div');
+      bar.className = 'mv-bar';
+      bar.style.width = pct(num(r.value));
+      bar.style.background = COLOR(r.system);
+      track.append(bar);
+      const hasR = num(r.lo) !== null && num(r.hi) !== null;
+      if (hasR) {
+        const wh = document.createElement('div');
+        wh.className = 'mv-wh';
+        wh.style.left = pct(num(r.lo));
+        wh.style.width = pct(num(r.hi) - num(r.lo));
+        track.append(wh);
+      }
+      const val = document.createElement('span');
+      val.className = 'mv-val';
+      const vn = document.createElement('span');
+      vn.dataset.source = 'bench';
+      vn.dataset.field = 'value';
+      vn.dataset.where = 'metric=' + enc(r.metric) + '&system=' + enc(r.system);
+      vn.textContent = r.value;
+      val.append(vn, document.createTextNode(unit + (hasR ? ` (${r.lo}–${r.hi})` : '')));
+      track.append(val);
+      row.append(name, track);
+      row.addEventListener('pointerenter', () => showTip(card, row.getBoundingClientRect(), r.system + ': ' + r.value + unit, r.note));
+      row.addEventListener('pointerleave', () => hideTip(card));
+      el.append(row);
+    });
+  });
+
+  const SER = [
+    {key: 'STM P2P', label: 'STM P2P (arm)', color: () => dash.colors[1]},
+    {key: 'moteus with arm', label: 'moteus, arm on', color: () => dash.colors[0]},
+    {key: 'moteus no arm', label: 'moteus, no arm', color: () => dash.colors[2]},
+  ];
+
+  dash.draw('stabchart', (el) => {
+    const d = dash.data('stab');
+    if (d.status === 'loading') return;
+    el.classList.remove('dash-skeleton');
+    if (d.status !== 'ok') { failed(el, d); return; }
+    el.replaceChildren();
+    const card = el.closest('.mv-card');
+    const W = el.clientWidth || 600, H = 300, M = {l: 54, r: 120, t: 12, b: 36};
+    const pts = d.data.filter((r) => num(r.cm_vib_mrev) !== null);
+    const x = d3.scaleLinear().domain([35, 215]).range([M.l, W - M.r]);
+    const y = d3.scaleLog().domain([0.004, 6]).range([H - M.b, M.t]);
+    const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('height', H);
+    [0.01, 0.1, 1].forEach((v) => {
+      svg.append('line').attr('x1', M.l).attr('x2', W - M.r).attr('y1', y(v)).attr('y2', y(v)).style('stroke', 'var(--cds-chart-grid)');
+      svg.append('text').attr('x', M.l - 6).attr('y', y(v) + 4).attr('text-anchor', 'end').text(v >= 1 ? v : v.toString());
+    });
+    [50, 100, 150, 200].forEach((v) => svg.append('text').attr('x', x(v)).attr('y', H - M.b + 16).attr('text-anchor', 'middle').text(v + ' %'));
+    svg.append('text').attr('x', (M.l + W - M.r) / 2).attr('y', H - 4).attr('text-anchor', 'middle').text('force gain Kf');
+    svg.append('text').attr('x', 12).attr('y', M.t + 4).attr('transform', `rotate(-90 12 ${M.t + 4})`).attr('text-anchor', 'end').text('mrev rms');
+    svg.append('line').attr('x1', M.l).attr('x2', W - M.r).attr('y1', H - M.b).attr('y2', H - M.b).style('stroke', 'var(--cds-chart-axis)');
+    SER.forEach((s, si) => {
+      const rs = pts.filter((r) => r.rig === s.key);
+      const dx = (si - 1) * 5;
+      // best fit: least squares of log10(vibration) on Kf (straight on this log scale), all runs of the series
+      const kfs = rs.map((r) => +r.kf), lys = rs.map((r) => Math.log10(+r.cm_vib_mrev));
+      if (new Set(kfs).size > 1) {
+        const mk = d3.mean(kfs), ml = d3.mean(lys);
+        const b = d3.sum(kfs, (k, i) => (k - mk) * (lys[i] - ml)) / d3.sum(kfs, (k) => (k - mk) ** 2);
+        const a = ml - b * mk;
+        const k0 = d3.min(kfs), k1 = d3.max(kfs);
+        svg.append('line').attr('x1', x(k0) + dx).attr('x2', x(k1) + dx)
+          .attr('y1', y(10 ** (a + b * k0))).attr('y2', y(10 ** (a + b * k1)))
+          .style('stroke', s.color()).style('stroke-width', 2).style('stroke-dasharray', '6 4').style('opacity', 0.9);
+      }
+      rs.forEach((r) => {
+        const c = svg.append('circle').attr('cx', x(+r.kf) + dx).attr('cy', y(+r.cm_vib_mrev)).attr('r', 5.5)
+          .style('stroke', s.color()).style('stroke-width', 2).style('fill', +r.g === 150 ? 'var(--color-panel)' : s.color())
+          .attr('data-source', 'stab');
+        c.on('pointerenter', function () {
+          showTip(card, this.getBoundingClientRect(), `${s.label}, Kf ${r.kf} %, g ${r.g}: ${r.cm_vib_mrev} mrev`, `ωn ${r.wn} Hz · ${r.note}`);
+        }).on('pointerleave', () => hideTip(card));
+      });
+      const last = rs.filter((r) => +r.g === 80).sort((a, b) => b.kf - a.kf)[0];
+      if (last) svg.append('text').attr('class', 'lbl').attr('x', x(+last.kf) + dx + 10).attr('y', y(+last.cm_vib_mrev) + 4).text(s.label);
+    });
+  });
+
+  dash.draw('cogcurve', (el) => {
+    const d = dash.data('cogcurve');
+    if (d.status === 'loading') return;
+    el.classList.remove('dash-skeleton');
+    if (d.status !== 'ok') { failed(el, d); return; }
+    el.replaceChildren();
+    const card = el.closest('.mv-card');
+    const rows = d.data.map((r) => ({a: +r.angle_deg, b: +r.before_mNm, f: +r.after_mNm, n: r.samples}));
+    const W = el.clientWidth || 600, H = 300, M = {l: 44, r: 110, t: 12, b: 36};
+    const lim = Math.ceil(d3.max(rows, (r) => Math.max(Math.abs(r.b), Math.abs(r.f))) / 5) * 5;
+    const x = d3.scaleLinear().domain([0, 360]).range([M.l, W - M.r]);
+    const y = d3.scaleLinear().domain([-lim, lim]).range([H - M.b, M.t]);
+    const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('height', H);
+    y.ticks(5).forEach((v) => {
+      svg.append('line').attr('x1', M.l).attr('x2', W - M.r).attr('y1', y(v)).attr('y2', y(v)).style('stroke', v === 0 ? 'var(--cds-chart-axis)' : 'var(--cds-chart-grid)');
+      svg.append('text').attr('x', M.l - 6).attr('y', y(v) + 4).attr('text-anchor', 'end').text(v);
+    });
+    (W < 520 ? [0, 180, 360] : [0, 90, 180, 270, 360]).forEach((v) => svg.append('text').attr('x', x(v)).attr('y', H - M.b + 16).attr('text-anchor', 'middle').text(v + '°'));
+    svg.append('text').attr('x', (M.l + W - M.r) / 2).attr('y', H - 4).attr('text-anchor', 'middle').text('shaft angle');
+    const L = (k) => d3.line().x((r) => x(r.a)).y((r) => y(r[k]))(rows);
+    svg.append('path').attr('d', L('b')).style('fill', 'none').style('stroke', 'var(--cds-chart-muted)').style('stroke-width', 2);
+    svg.append('path').attr('d', L('f')).style('fill', 'none').style('stroke', dash.colors[0]).style('stroke-width', 2);
+    const end = rows[rows.length - 1];
+    svg.append('text').attr('class', 'lbl').attr('x', W - M.r + 8).attr('y', y(end.b) + 4).text('before map');
+    svg.append('text').attr('class', 'lbl').attr('x', W - M.r + 8).attr('y', y(end.f) + (Math.abs(y(end.f) - y(end.b)) < 14 ? 16 : 4)).text('after map');
+    const cross = svg.append('line').attr('y1', M.t).attr('y2', H - M.b).style('stroke', 'var(--cds-chart-reference)').style('opacity', 0);
+    svg.append('rect').attr('x', M.l).attr('y', M.t).attr('width', W - M.l - M.r).attr('height', H - M.t - M.b).style('fill', 'transparent')
+      .on('pointermove', function (ev) {
+        const [px] = d3.pointer(ev, this);
+        const a = x.invert(px);
+        const r = rows.reduce((p, q) => Math.abs(q.a - a) < Math.abs(p.a - a) ? q : p);
+        cross.attr('x1', x(r.a)).attr('x2', x(r.a)).style('opacity', 1);
+        const br = el.getBoundingClientRect();
+        showTip(card, {left: br.left + x(r.a) * br.width / W, bottom: br.top + M.t + 10}, `${r.a.toFixed(0)}°: before ${r.b.toFixed(1)}, after ${r.f.toFixed(1)} mN·m`, `${r.n} samples in this bin`);
+      })
+      .on('pointerleave', () => { cross.style('opacity', 0); hideTip(card); });
+  });
+
+  dash.draw('rows', (tb) => {
+    const d = dash.data('bench');
+    tb.replaceChildren();
+    if (d.status !== 'ok') return;
+    d.data.forEach((r) => {
+      const tr = document.createElement('tr');
+      ['metric', 'system', 'value', 'lo', 'hi', 'note'].forEach((k) => {
+        const td = document.createElement('td');
+        if (k === 'value' || k === 'lo' || k === 'hi') td.className = 'n';
+        td.textContent = r[k] ?? '';
+        tr.append(td);
+      });
+      tb.append(tr);
+    });
+  });
+}
+</script>
