@@ -1099,3 +1099,13 @@ below the STM rig's at a third of its Kf. Suspect the arm or its mount
 Comparison page (graphs, every chart tagged with which direction is better):
 claude.ai artifact "moteus vs STM P2P" (data: benchmark.csv, stability.csv,
 cogcurve.csv, from the tables in this log and testing.md).
+
+**Pre-order checks at 1 Mbit/s (agreed 2026-12-03; 5 Mbit/s and the second
+motor pair are the next phase, parts to order):** (1) clamp the arm mount, repeat
+the hands-off run; (2) scale check at the arm tip, 5 levels 0.2–1.0 N, contact
+radius measured; (3) the four benchmark runs × 3 after clamping; (4) guided slow
+full turns × 2 (cogging on both motors, speed ripple); (5) STM phase-to-phase
+value (user: consistent across motors and phases; Ω value pending). Absolute
+felt inertia now reported beside the normalized one: moteus 36.8e-6 kg·m²
+(0.64 × 5.75e-5) vs STM P2P 8.6e-6 and teleop 1.7–2.9e-6. **The moteus handle
+is ~4× heavier in absolute terms**; the mj5208 rotor is ~14× the STM motor's.
