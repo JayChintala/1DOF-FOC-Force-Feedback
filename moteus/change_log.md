@@ -1135,3 +1135,11 @@ Kf 150 to match the existing data; the wobble is small (≤ 0.25 mm at the tip).
 **Correction (user):** the mount was held down by hand, not clamped. "Clamped" in
 the entry above means hand-held. The Kf 100 vs 150 contrast was under the same
 condition, so the loop-margin reading stands; a real clamp is still to test.
+
+**Transparency metric changed (user's point, 2026-12-04):** felt inertia is now
+compared with the mechanism's total inertia (both motors + arm, what the hand
+would push with no control), not with the handle rotor alone. Felt ÷ total:
+**moteus 30 %** (36.8 / 121 ×10⁻⁶ kg·m²), **STM P2P 65 %** (8.6 / 13.2),
+**STM teleop 13–22 %**. moteus still beats the STM P2P ~2×, but teleop is better on
+this measure; the earlier "as light as teleop" (handle-rotor ratio) is withdrawn.
+Comparison page updated.
