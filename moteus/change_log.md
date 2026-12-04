@@ -1109,3 +1109,25 @@ value (user: consistent across motors and phases; Ω value pending). Absolute
 felt inertia now reported beside the normalized one: moteus 36.8e-6 kg·m²
 (0.64 × 5.75e-5) vs STM P2P 8.6e-6 and teleop 1.7–2.9e-6. **The moteus handle
 is ~4× heavier in absolute terms**; the mj5208 rotor is ~14× the STM motor's.
+
+---
+
+## 2026-12-04: Check 1, arm mount clamped; the arm wobble is loop margin
+
+Pi had been unplugged; after reboot both adapters hung (powered up with CAN live)
+until replugged USB-first. Then hands-off, ωn 10, g 80 (10–30 Hz common-mode / 40–90 Hz
+gap, mrev rms, peak):
+
+| Runs (2026-12-04) | 10–30 Hz common mode | gap 40–90 Hz | peak |
+|---|---|---|---|
+| Kf 150, clamped, 6 runs (`_000245` … `_000452`) | 0.038, 0.082, 0.096, 0.137, 0.477, 0.529 | 0.023–0.107 | 21–27 Hz |
+| Kf 150, before clamping (12-02, 2 runs) | 0.16, 0.41 | 0.036–0.041 | 22–24 Hz |
+| **Kf 100, clamped, 3 runs** | **0.009–0.011** | 0.024–0.028 | 29–30 Hz |
+| no arm, Kf 150 (12-01) | 0.029 | 0.034 | |
+
+Five of the six Kf 150 runs started from the same rest position (encoder 0.051–0.052 /
+0.010–0.011), so the spread is not where the shafts settle. **Clamping did not remove
+it; Kf 100 did.** With the arm, Kf 150 is near the common-mode loop's limit and rings
+now and then (hands-off Kf 150 already showed a 26–27 Hz peak without the arm).
+Root cause is loop delay again → 5 Mbit/s phase. Benchmark repeats stay at
+Kf 150 to match the existing data; the wobble is small (≤ 0.25 mm at the tip).
